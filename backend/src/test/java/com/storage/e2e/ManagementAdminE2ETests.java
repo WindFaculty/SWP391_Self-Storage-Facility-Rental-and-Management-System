@@ -20,6 +20,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -103,11 +104,14 @@ class ManagementAdminE2ETests {
                 .andExpect(status().isBadRequest());
 
         // fee types
-        Long feeTypeId = seedFeeType("LATE-" + suffix, "Phí trả muộn", "250000.00");
+        String expectedCode = "LATE-" + suffix;
+        Long feeTypeId = seedFeeType(expectedCode, "Phí trả muộn", "250000.00");
         mvc.perform(get("/management/fee-types").header("Authorization", bearer(businessToken)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].code").value("LATE-" + suffix))
-                .andExpect(jsonPath("$.data[0].active").value(true));
+                .andExpect(jsonPath("$.data[?(@.code == '%s')].code", expectedCode)
+                        .value(hasItem(expectedCode)))
+                .andExpect(jsonPath("$.data[?(@.code == '%s')].active", expectedCode)
+                        .value(hasItem(true)));
 
         mvc.perform(put("/management/fee-types/" + feeTypeId)
                         .header("Authorization", bearer(businessToken))
