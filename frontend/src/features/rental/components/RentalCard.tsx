@@ -5,17 +5,25 @@ import { StatusLabel } from '../../../components/ui/StatusLabel';
 import { formatCurrency, formatDate, formatDateTime } from '../../../lib/format';
 import { getRentalStatusDisplay } from '../../../lib/statusMappings';
 import { useCreateVnPayUrl } from '../../billing/hooks/usePayment';
+import type { Invoice } from '../../billing/types';
 import { useCancelRental } from '../hooks/useRentals';
 import type { Rental } from '../types';
 
 interface RentalCardProps {
   rental: Rental;
+  invoices?: Invoice[];
   onOpenDetail: (rental: Rental) => void;
   onRenew: (rental: Rental) => void;
   onReturn: (rental: Rental) => void;
 }
 
-export const RentalCard = ({ rental, onOpenDetail, onRenew, onReturn }: RentalCardProps) => {
+export const RentalCard = ({
+  rental,
+  invoices = [],
+  onOpenDetail,
+  onRenew,
+  onReturn,
+}: RentalCardProps) => {
   const createVnPayUrl = useCreateVnPayUrl();
   const cancelRental = useCancelRental();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
@@ -25,6 +33,18 @@ export const RentalCard = ({ rental, onOpenDetail, onRenew, onReturn }: RentalCa
   const isPending = rental.status === 'PENDING_PAYMENT';
   const canRenew = rental.status === 'ACTIVE' || rental.status === 'OVERDUE';
   const canReturn = rental.status === 'ACTIVE' || rental.status === 'OVERDUE';
+  const relatedPending = invoices.filter(
+    (inv) => String(inv.rentalId) === String(rental.id) && inv.status === 'PENDING',
+  );
+  const pendingDepositInvoice = relatedPending.find((inv) => inv.type === 'DEPOSIT');
+  const pendingRentInvoice = relatedPending.find((inv) => inv.type === 'RENTAL');
+  const isDepositPaidReserved =
+    rental.status === 'RESERVED' && Boolean(pendingRentInvoice);
+  const primaryPendingInvoiceId = isPending
+    ? (pendingDepositInvoice?.id ?? pendingRentInvoice?.id ?? (rental.invoiceId ? String(rental.invoiceId) : null))
+    : isDepositPaidReserved
+      ? pendingRentInvoice?.id ?? null
+      : null;
 
   const handlePay = (invoiceId: string | number) => {
     setActionError(null);
@@ -83,7 +103,17 @@ export const RentalCard = ({ rental, onOpenDetail, onRenew, onReturn }: RentalCa
 
       {isPending && rental.holdExpiresAt ? (
         <p className="text-table text-warning">
-          Hết hạn giữ chỗ lúc {formatDateTime(rental.holdExpiresAt)}
+          {pendingDepositInvoice
+            ? `Cần thanh toán tiền cọc (${formatCurrency(pendingDepositInvoice.totalAmount)}) trước ${formatDateTime(rental.holdExpiresAt)}.`
+            : `Hết hạn giữ chỗ lúc ${formatDateTime(rental.holdExpiresAt)}`}
+        </p>
+      ) : null}
+
+      {isDepositPaidReserved && pendingRentInvoice ? (
+        <p className="rounded-md border border-warning-bg bg-warning-bg/60 px-3 py-2 text-table text-warning">
+          Đã thanh toán tiền cọc. Còn{' '}
+          <strong>{formatCurrency(pendingRentInvoice.totalAmount)}</strong> tiền thuê cần thanh
+          toán đầy đủ khi nhận kho.
         </p>
       ) : null}
 
@@ -98,13 +128,17 @@ export const RentalCard = ({ rental, onOpenDetail, onRenew, onReturn }: RentalCa
           Xem chi tiết
         </Button>
 
-        {isPending && rental.invoiceId ? (
+        {primaryPendingInvoiceId ? (
           <Button
             size="sm"
             isLoading={createVnPayUrl.isPending}
-            onClick={() => handlePay(String(rental.invoiceId))}
+            onClick={() => handlePay(String(primaryPendingInvoiceId))}
           >
-            Thanh toán
+            {isDepositPaidReserved
+              ? 'Thanh toán phần còn lại'
+              : pendingDepositInvoice
+                ? 'Thanh toán tiền cọc'
+                : 'Thanh toán'}
           </Button>
         ) : null}
 

@@ -127,6 +127,10 @@ describe('filterRentals', () => {
 describe('canHandover', () => {
   it('allows only RESERVED rentals with full payment', () => {
     expect(canHandover(makeRental({ status: 'RESERVED', paymentState: 'PAID' })).allowed).toBe(true)
+    expect(canHandover(makeRental({ status: 'RESERVED', paymentState: 'PARTIAL' })).allowed).toBe(false)
+    expect(canHandover(makeRental({ status: 'RESERVED', paymentState: 'PARTIAL' })).reason).toContain(
+      'tiền cọc',
+    )
     expect(canHandover(makeRental({ status: 'RESERVED', paymentState: 'PENDING' })).allowed).toBe(false)
     expect(canHandover(makeRental({ status: 'ACTIVE', paymentState: 'PAID' })).allowed).toBe(false)
     expect(canHandover(makeRental({ status: 'RESERVED', paymentState: 'OVERDUE' })).reason).toContain(

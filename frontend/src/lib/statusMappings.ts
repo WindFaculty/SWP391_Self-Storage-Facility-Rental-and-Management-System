@@ -1,5 +1,11 @@
 import type { StatusTone } from '../components/ui/StatusLabel';
-import type { InvoiceStatus, InvoiceType, PaymentAttemptStatus } from '../features/billing/types';
+import type {
+  InvoiceStatus,
+  InvoiceType,
+  PaymentAttemptStatus,
+  RefundStatus,
+  RefundType,
+} from '../features/billing/types';
 import type { RentalStatus } from '../features/rental/types';
 import type { SupportTicketCategory, TicketStatus } from '../features/support/types';
 
@@ -59,4 +65,20 @@ export const TICKET_CATEGORY_LABELS: Record<SupportTicketCategory, string> = {
   PAYMENT: 'Thanh toán',
   ITEMS: 'Hàng hóa',
   OTHER: 'Khác',
+};
+
+export const REFUND_TYPE_LABELS: Record<RefundType, string> = {
+  EARLY_RETURN: 'Trả kho sớm (mất cọc)',
+  NOTICE_WINDOW_RETURN: 'Trả trong hạn báo trước (hoàn cọc)',
+  END_OF_TERM_RETURN: 'Hết hạn / Đúng hạn (hoàn cọc)',
+  RESERVED_CANCELLATION: 'Hủy đặt chỗ',
+  LATE_PAYMENT: 'Thanh toán trễ hạn',
+  MANUAL_ADJUSTMENT: 'Điều chỉnh thủ công',
+};
+
+export const REFUND_STATUS_DISPLAY: Record<RefundStatus, StatusDisplay> = {
+  AWAITING_BANK_INFO: { label: 'Chờ điền STK ngân hàng', tone: 'warning' },
+  PENDING_TRANSFER: { label: 'Chờ quản lý kho chuyển tiền', tone: 'info' },
+  COMPLETED: { label: 'Đã hoàn tiền', tone: 'success' },
+  CANCELLED: { label: 'Đã hủy', tone: 'neutral' },
 };

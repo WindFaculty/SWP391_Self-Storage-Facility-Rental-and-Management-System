@@ -75,7 +75,7 @@ export type RentalStatus =
   | 'CANCELLED'
   | 'EXPIRED'
 
-export type PaymentState = 'PAID' | 'PENDING' | 'OVERDUE'
+export type PaymentState = 'PAID' | 'PARTIAL' | 'PENDING' | 'OVERDUE'
 
 export type AccessMethod = 'KEY' | 'ACCESS_CARD' | 'ACCESS_CODE'
 
@@ -101,6 +101,7 @@ export interface Rental {
   pricePerMonth: number
   status: RentalStatus
   paymentState: PaymentState
+  remainingAmount?: number | null
   appointmentAt: string | null
   checkedInAt: string | null
   accessMethod: AccessMethod | null
@@ -109,6 +110,8 @@ export interface Rental {
   returnCondition: string | null
   assignedStaffName: string | null
   openHandoverTaskId: number | null
+  depositAmount?: number | null
+  settledAt?: string | null
 }
 
 export interface StaffMember {

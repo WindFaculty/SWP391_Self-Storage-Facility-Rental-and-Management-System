@@ -1,19 +1,20 @@
 package com.storage.payment.service;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.storage.payment.entity.Invoice;
 import com.storage.payment.entity.PaymentAttempt;
 import com.storage.payment.repository.InvoiceRepository;
 import com.storage.payment.repository.PaymentAttemptRepository;
-import com.storage.rental.entity.Rental;
 import com.storage.rental.entity.RentalStatus;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import com.storage.rental.repository.RentalRenewalRepository;
 import com.storage.rental.repository.RentalRepository;
-import java.math.BigDecimal;
-import java.time.Instant;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PaymentService {
@@ -22,15 +23,18 @@ public class PaymentService {
     private final PaymentAttemptRepository paymentAttemptRepository;
     private final RentalRepository rentalRepository;
     private final RentalRenewalRepository renewalRepository;
+    private final RefundService refundService;
 
     public PaymentService(InvoiceRepository invoiceRepository,
                           PaymentAttemptRepository paymentAttemptRepository,
                           RentalRepository rentalRepository,
-                          RentalRenewalRepository renewalRepository) {
+                          RentalRenewalRepository renewalRepository,
+                          RefundService refundService) {
         this.invoiceRepository = invoiceRepository;
         this.paymentAttemptRepository = paymentAttemptRepository;
         this.rentalRepository = rentalRepository;
         this.renewalRepository = renewalRepository;
+        this.refundService = refundService;
     }
 
     @Transactional
@@ -73,12 +77,15 @@ public class PaymentService {
         Invoice invoice = invoiceRepository.findById(attempt.getInvoiceId())
                 .orElseThrow(() -> new IllegalStateException(
                         "invoice missing for attempt " + attempt.getId()));
-        // ponytail: late success keeps the invoice untouched; refunds are handled
-        // by staff outside this flow (querydr reconcile once BE3-03 sandbox credentials exist).
-        invoice.markPaid();
-        // Every successful payment routes through here, so a paid hold confirms the
-        // reservation and a paid renewal extends the contract. One caller cannot skip it.
-        if (invoice.getType() == Invoice.Type.RENTAL) {
+        // Late gateway success keeps expired/cancelled invoices untouched and records a
+        // refund request so the facility manager can return the payment with transfer proof.
+        if (!invoice.markPaid()) {
+            refundService.createLatePaymentRefundIfNeeded(attempt, invoice);
+            return attempt;
+        }
+        // Every successful payment routes through here, so a paid hold (full or deposit) confirms
+        // the reservation and a paid renewal extends the contract. One caller cannot skip it.
+        if (invoice.getType() == Invoice.Type.RENTAL || invoice.getType() == Invoice.Type.DEPOSIT) {
             rentalRepository.findById(invoice.getRentalId())
                     .filter(rental -> rental.getStatus() == RentalStatus.PENDING_PAYMENT)
                     .ifPresent(rental -> rental.transitionTo(RentalStatus.RESERVED));

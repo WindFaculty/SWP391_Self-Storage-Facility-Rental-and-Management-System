@@ -24,7 +24,7 @@ export const PublicLayout = () => {
     const loggedOut = await logout();
     setMobileMenuOpen(false);
     if (loggedOut) {
-      navigate('/auth');
+      navigate('/auth', { replace: true, state: null });
     }
   };
 

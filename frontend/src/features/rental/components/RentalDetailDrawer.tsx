@@ -1,25 +1,38 @@
+import { useNavigate } from 'react-router-dom';
+import { Button } from '../../../components/ui/Button';
 import { Drawer } from '../../../components/ui/Drawer';
 import { StatusLabel } from '../../../components/ui/StatusLabel';
+import { RefundProofImage } from '../../../components/media/RefundProofImage';
 import { formatCurrency, formatDate, formatDateTime } from '../../../lib/format';
 import {
   getRentalStatusDisplay,
   INVOICE_STATUS_DISPLAY,
   INVOICE_TYPE_LABELS,
+  REFUND_STATUS_DISPLAY,
+  REFUND_TYPE_LABELS,
 } from '../../../lib/statusMappings';
-import type { Invoice } from '../../billing/types';
+import type { Invoice, RefundRequest } from '../../billing/types';
 import type { Rental } from '../types';
 
 interface RentalDetailDrawerProps {
   rental: Rental | null;
   invoices: Invoice[];
+  refunds?: RefundRequest[];
   onClose: () => void;
 }
 
-export const RentalDetailDrawer = ({ rental, invoices, onClose }: RentalDetailDrawerProps) => {
+export const RentalDetailDrawer = ({
+  rental,
+  invoices,
+  refunds = [],
+  onClose,
+}: RentalDetailDrawerProps) => {
+  const navigate = useNavigate();
   if (!rental) return null;
 
   const status = getRentalStatusDisplay(rental.status);
   const relatedInvoices = invoices.filter((invoice) => String(invoice.rentalId) === String(rental.id));
+  const relatedRefunds = refunds.filter((refund) => String(refund.rentalId) === String(rental.id));
 
   return (
     <Drawer open title="Chi tiết đơn thuê" onClose={onClose}>
@@ -98,6 +111,73 @@ export const RentalDetailDrawer = ({ rental, invoices, onClose }: RentalDetailDr
                     tone={INVOICE_STATUS_DISPLAY[invoice.status].tone}
                   />
                 </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="mt-6">
+        <h3 className="text-body-medium text-text-main">Hoàn tiền &amp; Quyết toán</h3>
+        {relatedRefunds.length === 0 ? (
+          <p className="mt-2 text-table text-text-muted">Chưa có yêu cầu hoàn tiền nào cho đơn thuê này.</p>
+        ) : (
+          <div className="mt-2 flex flex-col gap-3">
+            {relatedRefunds.map((refund) => (
+              <div
+                key={refund.id}
+                className="flex flex-col gap-2 rounded-md border border-border-hairline p-3 text-table"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-text-main">
+                    {REFUND_TYPE_LABELS[refund.refundType]}
+                  </span>
+                  <StatusLabel
+                    label={REFUND_STATUS_DISPLAY[refund.status].label}
+                    tone={REFUND_STATUS_DISPLAY[refund.status].tone}
+                  />
+                </div>
+                <div className="flex justify-between text-text-muted">
+                  <span>Thực nhận</span>
+                  <strong className="tabular-nums text-text-main">
+                    {formatCurrency(refund.netRefundAmount)}
+                  </strong>
+                </div>
+                {refund.deductions.length > 0 ? (
+                  <div className="border-t border-border-hairline pt-2 text-badge text-text-muted">
+                    <p className="font-medium text-text-main">Khoản phí đã khấu trừ:</p>
+                    <ul className="mt-1 space-y-0.5">
+                      {refund.deductions.map((item) => (
+                        <li key={item.id} className="flex justify-between gap-2">
+                          <span>{item.description}</span>
+                          <span>−{formatCurrency(item.amount)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {refund.proofImageUrl ? (
+                  <div className="border-t border-border-hairline pt-2">
+                    <p className="mb-1 text-badge text-text-muted">Hóa đơn chuyển tiền:</p>
+                    <RefundProofImage url={refund.proofImageUrl} />
+                  </div>
+                ) : null}
+                {refund.status === 'AWAITING_BANK_INFO' || refund.status === 'PENDING_TRANSFER' ? (
+                  <div className="border-t border-border-hairline pt-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        onClose();
+                        navigate('/refunds');
+                      }}
+                    >
+                      {refund.status === 'AWAITING_BANK_INFO'
+                        ? 'Điền tài khoản ngân hàng'
+                        : 'Nhập lại tài khoản ngân hàng'}
+                    </Button>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>

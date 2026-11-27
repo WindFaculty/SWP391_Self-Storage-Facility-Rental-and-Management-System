@@ -1,5 +1,29 @@
 package com.storage.ops.service;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.storage.account.entity.User;
 import com.storage.account.entity.UserRole;
 import com.storage.account.entity.UserStatus;
@@ -14,8 +38,8 @@ import com.storage.facility.repository.UnitTypeRepository;
 import com.storage.facility.service.FacilityAccessService;
 import com.storage.ops.dto.OpsDtos.AssignTaskInput;
 import com.storage.ops.dto.OpsDtos.AttentionItem;
-import com.storage.ops.dto.OpsDtos.FacilityDto;
 import com.storage.ops.dto.OpsDtos.FacilityDashboard;
+import com.storage.ops.dto.OpsDtos.FacilityDto;
 import com.storage.ops.dto.OpsDtos.HandoverInput;
 import com.storage.ops.dto.OpsDtos.OccupancyByType;
 import com.storage.ops.dto.OpsDtos.RentalDto;
@@ -38,7 +62,9 @@ import com.storage.ops.dto.OpsDtos.UnitStatusInput;
 import com.storage.ops.dto.OpsDtos.UnitSummary;
 import com.storage.ops.dto.OpsDtos.UnitTypeDto;
 import com.storage.payment.entity.Invoice;
+import com.storage.payment.entity.PaymentAttempt;
 import com.storage.payment.repository.InvoiceRepository;
+import com.storage.payment.repository.PaymentAttemptRepository;
 import com.storage.rental.entity.Rental;
 import com.storage.rental.entity.RentalStatus;
 import com.storage.rental.entity.StaffTask;
@@ -56,28 +82,6 @@ import com.storage.shared.service.Analytics;
 import com.storage.shared.text.Strings;
 import com.storage.support.entity.SupportTicket;
 import com.storage.support.repository.SupportTicketRepository;
-import org.springframework.data.domain.Sort;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.EnumMap;
-import java.util.EnumSet;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * Facility workspace used by the FE2 pages under frontend/src/features/{facility,staff}.
@@ -100,6 +104,7 @@ public class OpsService {
     private final StaffTaskRepository staffTasks;
     private final UserRepository users;
     private final InvoiceRepository invoices;
+    private final PaymentAttemptRepository paymentAttempts;
     private final SupportTicketRepository tickets;
     private final FacilityAccessService facilityAccess;
     private final Analytics analytics;
@@ -112,6 +117,7 @@ public class OpsService {
                       StaffTaskRepository staffTasks,
                       UserRepository users,
                       InvoiceRepository invoices,
+                      PaymentAttemptRepository paymentAttempts,
                       SupportTicketRepository tickets,
                       FacilityAccessService facilityAccess,
                       Analytics analytics,
@@ -123,6 +129,7 @@ public class OpsService {
         this.staffTasks = staffTasks;
         this.users = users;
         this.invoices = invoices;
+        this.paymentAttempts = paymentAttempts;
         this.tickets = tickets;
         this.facilityAccess = facilityAccess;
         this.analytics = analytics;
@@ -252,6 +259,43 @@ public class OpsService {
         return toRentalDto(rental, lookup(List.of(rental), List.of(), List.of()));
     }
 
+    @Transactional
+    public RentalDto confirmRentalPayment(Long rentalId) {
+        Rental rental = rentalOf(rentalId);
+        requireAccess(facilityIdOf(rental));
+        if (rental.getStatus() != RentalStatus.RESERVED) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "Chỉ xác nhận thu phần còn lại cho hợp đồng đang chờ nhận kho");
+        }
+        List<Invoice> rentalInvoices = invoices.findByRentalIdOrderByCreatedAtDesc(rentalId);
+        boolean hasPendingDeposit = rentalInvoices.stream()
+                .anyMatch(inv -> inv.getType() == Invoice.Type.DEPOSIT
+                        && inv.getStatus() == Invoice.Status.PENDING);
+        if (hasPendingDeposit) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "Hợp đồng chưa thanh toán tiền cọc");
+        }
+        List<Invoice> pendingRental = rentalInvoices.stream()
+                .filter(inv -> inv.getType() == Invoice.Type.RENTAL
+                        && inv.getStatus() == Invoice.Status.PENDING)
+                .toList();
+        if (pendingRental.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "Hợp đồng không còn hóa đơn tiền thuê chờ thanh toán");
+        }
+        Instant now = Instant.now();
+        for (Invoice invoice : pendingRental) {
+            String ref = "CTR-" + invoice.getId() + "-"
+                    + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase(Locale.ROOT);
+            PaymentAttempt attempt = PaymentAttempt.pending(
+                    invoice.getId(), invoice.totalAmount(), "COUNTER", ref);
+            attempt.succeed(now, null);
+            paymentAttempts.save(attempt);
+            invoice.markPaid();
+        }
+        return toRentalDto(rental, lookup(List.of(rental), List.of(), List.of()));
+    }
+
     // ---------- staff ----------
 
     @Transactional(readOnly = true)
@@ -343,6 +387,14 @@ public class OpsService {
         if (rental.getStatus() != RentalStatus.RESERVED) {
             throw new BusinessException(ErrorCode.BAD_REQUEST,
                     "Chỉ nhận kho cho hợp đồng đã thanh toán và xếp kho");
+        }
+        boolean hasUnpaidRentalInvoices = invoices.findByRentalIdOrderByCreatedAtDesc(rental.getId())
+                .stream()
+                .anyMatch(inv -> (inv.getType() == Invoice.Type.DEPOSIT || inv.getType() == Invoice.Type.RENTAL)
+                        && inv.getStatus() == Invoice.Status.PENDING);
+        if (hasUnpaidRentalInvoices) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "Khách hàng chưa thanh toán đủ tiền thuê kho — không thể bàn giao kho");
         }
         task.startIfNotStarted();
         task.setNotes(input.handoverCondition());
@@ -912,12 +964,16 @@ public class OpsService {
                 rental.getUnitId(), unit.getUnitCode(), unit.getUnitType().getId(),
                 unit.getUnitType().getName(),
                 rental.getStartDate(), rental.getEndDate(), rental.getPricePerMonth(),
-                rental.getStatus(), lookup.paymentStateOf(rental), rental.getAppointmentAt(),
+                rental.getStatus(), lookup.paymentStateOf(rental),
+                lookup.remainingAmountOf(rental),
+                rental.getAppointmentAt(),
                 rental.getCheckedInAt(), rental.getAccessMethod(), rental.getHandoverCondition(),
                 rental.getReturnedAt(), rental.getReturnCondition(),
                 openTask == null ? null
                         : fullNameOf(lookup.users().get(openTask.getAssignedStaffId())),
-                openTask == null ? null : openTask.getId());
+                openTask == null ? null : openTask.getId(),
+                rental.getDepositAmount(),
+                rental.getSettledAt());
     }
 
     private TicketDto toTicketDto(SupportTicket ticket, Lookup lookup) {
@@ -942,6 +998,7 @@ public class OpsService {
      */
     private record Lookup(Map<Long, StorageUnit> units, Map<Long, Rental> rentals,
                           Map<Long, User> users, Map<Long, String> paymentStates,
+                          Map<Long, BigDecimal> remainingAmounts,
                           Map<Long, StaffTask> openHandovers,
                           Map<Long, SupportTicket> tickets) {
 
@@ -952,6 +1009,10 @@ public class OpsService {
 
         String paymentStateOf(Rental rental) {
             return paymentStates.get(rental.getId());
+        }
+
+        BigDecimal remainingAmountOf(Rental rental) {
+            return remainingAmounts.getOrDefault(rental.getId(), BigDecimal.ZERO);
         }
     }
 
@@ -1005,29 +1066,51 @@ public class OpsService {
         Map<Long, User> userById = userIds.isEmpty() ? Map.of()
                 : index(users.findAllById(userIds), User::getId);
 
-        return new Lookup(unitById, rentalById, userById, paymentStatesOf(rentalIds),
-                openHandovers, ticketById);
+        BillingSnapshot billing = billingSnapshotOf(rentalIds);
+        return new Lookup(unitById, rentalById, userById, billing.paymentStates(),
+                billing.remainingAmounts(), openHandovers, ticketById);
     }
 
-    private Map<Long, String> paymentStatesOf(Collection<Long> rentalIds) {
+    private record BillingSnapshot(Map<Long, String> paymentStates,
+                                   Map<Long, BigDecimal> remainingAmounts) {
+    }
+
+    private BillingSnapshot billingSnapshotOf(Collection<Long> rentalIds) {
         if (rentalIds.isEmpty()) {
-            return Map.of();
+            return new BillingSnapshot(Map.of(), Map.of());
         }
         Instant now = Instant.now();
         Map<Long, String> states = new HashMap<>();
+        Map<Long, BigDecimal> remaining = new HashMap<>();
         for (List<Invoice> siblings : invoices.findByRentalIdIn(new ArrayList<>(rentalIds)).stream()
                 .collect(Collectors.groupingBy(Invoice::getRentalId)).values()) {
-            if (siblings.stream().anyMatch(row -> row.getStatus() == Invoice.Status.PAID)) {
-                states.put(siblings.get(0).getRentalId(), "PAID");
-            } else if (siblings.stream()
-                    .anyMatch(row -> row.getStatus() == Invoice.Status.PENDING)) {
-                boolean overdue = siblings.stream()
-                        .filter(row -> row.getStatus() == Invoice.Status.PENDING)
+            Long rentalId = siblings.get(0).getRentalId();
+            boolean hasPaid = siblings.stream().anyMatch(row -> row.getStatus() == Invoice.Status.PAID);
+            List<Invoice> pending = siblings.stream()
+                    .filter(row -> row.getStatus() == Invoice.Status.PENDING)
+                    .toList();
+            if (!pending.isEmpty()) {
+                boolean overdue = pending.stream()
                         .anyMatch(row -> row.getDueAt() != null && row.getDueAt().isBefore(now));
-                states.put(siblings.get(0).getRentalId(), overdue ? "OVERDUE" : "PENDING");
+                if (overdue) {
+                    states.put(rentalId, "OVERDUE");
+                } else if (hasPaid) {
+                    states.put(rentalId, "PARTIAL");
+                } else {
+                    states.put(rentalId, "PENDING");
+                }
+                BigDecimal owed = pending.stream()
+                        .filter(row -> row.getType() == Invoice.Type.DEPOSIT
+                                || row.getType() == Invoice.Type.RENTAL)
+                        .map(Invoice::totalAmount)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+                remaining.put(rentalId, owed);
+            } else if (hasPaid) {
+                states.put(rentalId, "PAID");
+                remaining.put(rentalId, BigDecimal.ZERO);
             }
         }
-        return states;
+        return new BillingSnapshot(states, remaining);
     }
 
     private static <T> Map<Long, T> index(Collection<T> rows, Function<T, Long> keyOf) {

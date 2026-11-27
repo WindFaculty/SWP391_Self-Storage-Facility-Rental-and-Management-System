@@ -1,5 +1,9 @@
 package com.storage.ops.dto;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+
+import com.storage.account.entity.UserRole;
 import com.storage.facility.entity.FacilityStatus;
 import com.storage.facility.entity.StorageUnitStatus;
 import com.storage.rental.entity.AccessMethod;
@@ -7,11 +11,6 @@ import com.storage.rental.entity.RentalStatus;
 import com.storage.rental.entity.TaskStatus;
 import com.storage.rental.entity.TaskType;
 import com.storage.support.entity.SupportTicket;
-
-import com.storage.account.entity.UserRole;
-
-import java.math.BigDecimal;
-import java.time.Instant;
 
 public final class OpsDtos {
 
@@ -58,9 +57,25 @@ public final class OpsDtos {
                             Long unitId, String unitCode, Long unitTypeId, String unitTypeName,
                             java.time.LocalDate startDate, java.time.LocalDate endDate,
                             BigDecimal pricePerMonth, RentalStatus status, String paymentState,
+                            BigDecimal remainingAmount,
                             Instant appointmentAt, Instant checkedInAt, AccessMethod accessMethod,
                             String handoverCondition, Instant returnedAt, String returnCondition,
-                            String assignedStaffName, Long openHandoverTaskId) {
+                            String assignedStaffName, Long openHandoverTaskId,
+                            BigDecimal depositAmount, Instant settledAt) {
+        public RentalDto(Long id, Long facilityId, String customerName, String customerPhone,
+                         Long unitId, String unitCode, Long unitTypeId, String unitTypeName,
+                         java.time.LocalDate startDate, java.time.LocalDate endDate,
+                         BigDecimal pricePerMonth, RentalStatus status, String paymentState,
+                         BigDecimal remainingAmount,
+                         Instant appointmentAt, Instant checkedInAt, AccessMethod accessMethod,
+                         String handoverCondition, Instant returnedAt, String returnCondition,
+                         String assignedStaffName, Long openHandoverTaskId) {
+            this(id, facilityId, customerName, customerPhone, unitId, unitCode, unitTypeId,
+                    unitTypeName, startDate, endDate, pricePerMonth, status, paymentState,
+                    remainingAmount, appointmentAt, checkedInAt, accessMethod, handoverCondition,
+                    returnedAt, returnCondition, assignedStaffName, openHandoverTaskId,
+                    null, null);
+        }
     }
 
     public record RentalSummary(long total, java.util.Map<RentalStatus, Long> byStatus,

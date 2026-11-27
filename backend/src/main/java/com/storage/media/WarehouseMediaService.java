@@ -257,14 +257,14 @@ public class WarehouseMediaService {
         long count = jdbc.queryForObject("SELECT COUNT(*) FROM storage_units u" + where, Long.class, params.toArray());
         params.add(size);
         params.add((long) page * size);
-        var units = jdbc.query("SELECT u.id,u.unit_code,t.id type_id,t.name,t.size_m2 FROM storage_units u JOIN unit_types t ON t.id=u.unit_type_id"
+        var units = jdbc.query("SELECT u.id,u.unit_code,t.id type_id,t.name,t.size_m2,u.monthly_price FROM storage_units u JOIN unit_types t ON t.id=u.unit_type_id"
                         + where + " ORDER BY u.unit_code,u.id LIMIT ? OFFSET ?",
                 (rs, n) -> new PublicUnit(rs.getLong("id"), rs.getString("unit_code"), rs.getLong("type_id"),
-                        rs.getString("name"), rs.getBigDecimal("size_m2"), null, List.of()), params.toArray());
+                        rs.getString("name"), rs.getBigDecimal("size_m2"), rs.getBigDecimal("monthly_price"), null, List.of()), params.toArray());
         var images = galleries(false, units.stream().map(PublicUnit::id).toList());
         return new PageResponse<>(units.stream().map(u -> {
             var list = images.getOrDefault(u.id(), List.of());
-            return new PublicUnit(u.id(), u.unitCode(), u.unitTypeId(), u.unitTypeName(), u.sizeM2(), cover(list), list);
+            return new PublicUnit(u.id(), u.unitCode(), u.unitTypeId(), u.unitTypeName(), u.sizeM2(), u.monthlyPrice(), cover(list), list);
         }).toList(), page, size, count, (int) ((count + size - 1) / size));
     }
 

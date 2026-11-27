@@ -1,7 +1,14 @@
 package com.storage.e2e;
 
-import com.jayway.jsonpath.JsonPath;
-import com.storage.payment.service.PaymentService;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.UUID;
+
+import static org.hamcrest.Matchers.hasItem;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,24 +21,17 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.mysql.MySQLContainer;
-
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
-import java.util.UUID;
-
-import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+
+import com.jayway.jsonpath.JsonPath;
+import com.storage.payment.service.PaymentService;
 
 /**
  * End-to-end walk of the FE1 customer journey against the real contract used by
@@ -100,7 +100,8 @@ class CustomerFlowE2ETests {
                 .andExpect(jsonPath("$.data[0].facilityId").value(facilityId.intValue()))
                 .andExpect(jsonPath("$.data[0].unitTypeId").value(unitTypeId.intValue()))
                 .andExpect(jsonPath("$.data[0].availableCount").value(2))
-                .andExpect(jsonPath("$.data[0].totalCount").value(2));
+                .andExpect(jsonPath("$.data[0].totalCount").value(2))
+                .andExpect(jsonPath("$.data[0].depositPercent").value(15.0));
 
         // register a customer, as AuthPage does
         String customerToken = registerAndLogin("customer-" + suffix);

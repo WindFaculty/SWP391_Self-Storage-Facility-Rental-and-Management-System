@@ -1,16 +1,7 @@
 package com.storage.rental.controller;
 
-import com.storage.rental.dto.RentalDtos.HoldRequest;
-import com.storage.rental.dto.RentalDtos.HoldResponse;
-import com.storage.rental.dto.RentalDtos.RenewalRequest;
-import com.storage.rental.dto.RentalDtos.RenewalResponse;
-import com.storage.rental.dto.RentalDtos.RentalResponse;
-import com.storage.rental.dto.RentalDtos.ReturnRequest;
-import com.storage.rental.dto.RentalDtos.ReturnResponse;
-import com.storage.rental.service.RentalService;
-import com.storage.shared.response.ApiResponse;
-import com.storage.shared.security.SecurityUtils;
-import jakarta.validation.Valid;
+import java.util.List;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,7 +9,20 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
+import com.storage.rental.dto.RentalDtos.CancelRentalRequest;
+import com.storage.rental.dto.RentalDtos.HoldRequest;
+import com.storage.rental.dto.RentalDtos.HoldResponse;
+import com.storage.rental.dto.RentalDtos.RenewalRequest;
+import com.storage.rental.dto.RentalDtos.RenewalResponse;
+import com.storage.rental.dto.RentalDtos.RentalResponse;
+import com.storage.rental.dto.RentalDtos.ReturnRequest;
+import com.storage.rental.dto.RentalDtos.ReturnResponse;
+import com.storage.rental.dto.RentalDtos.UpdatePaymentOptionRequest;
+import com.storage.rental.service.RentalService;
+import com.storage.shared.response.ApiResponse;
+import com.storage.shared.security.SecurityUtils;
+
+import jakarta.validation.Valid;
 
 /**
  * Customer-facing rental lifecycle. Paths match the FE1 adapters in
@@ -40,6 +44,14 @@ public class RentalController {
                 request));
     }
 
+    @PostMapping("/{rentalId}/payment-option")
+    public ApiResponse<HoldResponse> updatePaymentOption(
+            @PathVariable Long rentalId,
+            @Valid @RequestBody UpdatePaymentOptionRequest request) {
+        return ApiResponse.success(rentalService.updatePaymentOption(
+                SecurityUtils.requireCurrentUserId(), rentalId, request.paymentOption()));
+    }
+
     @GetMapping("/me")
     public ApiResponse<List<RentalResponse>> myRentals() {
         return ApiResponse.success(rentalService.listMine(SecurityUtils.requireCurrentUserId()));
@@ -53,8 +65,8 @@ public class RentalController {
 
     @PostMapping("/{rentalId}/cancel")
     public ApiResponse<RentalResponse> cancel(@PathVariable Long rentalId,
-                                              @RequestBody(required = false) String reason) {
-        rentalService.cancel(SecurityUtils.requireCurrentUserId(), rentalId, reason);
+                                              @RequestBody(required = false) CancelRentalRequest request) {
+        rentalService.cancel(SecurityUtils.requireCurrentUserId(), rentalId, request);
         return ApiResponse.success(rentalService.getMine(SecurityUtils.requireCurrentUserId(),
                 rentalId));
     }

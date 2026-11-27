@@ -29,17 +29,22 @@ export interface Rental {
   createdAt?: string | null;
 }
 
+export type PaymentOption = 'FULL' | 'DEPOSIT';
+
 export interface HoldRequest {
   facilityId: EntityId;
   unitTypeId: EntityId;
   startDate: string;
   rentalMonths: number;
   note?: string;
+  paymentOption?: PaymentOption;
 }
 
 export interface HoldResponse {
   rental: Rental;
   invoice?: InvoiceSummary | null;
+  remainingInvoice?: InvoiceSummary | null;
+  paymentOption?: PaymentOption;
 }
 
 export interface RenewalRequest {
@@ -54,6 +59,9 @@ export interface RenewalResponse {
 export interface ReturnRequestPayload {
   requestedDate?: string;
   note?: string;
+  bankName?: string;
+  bankAccountNo?: string;
+  bankAccountHolder?: string;
 }
 
 export interface ReturnResponse {

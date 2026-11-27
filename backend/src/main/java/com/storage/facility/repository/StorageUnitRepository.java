@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import jakarta.persistence.LockModeType;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -68,7 +69,9 @@ public interface StorageUnitRepository extends JpaRepository<StorageUnit, Long> 
      * catalog "is there room in this period" badge.
      */
     @Query("""
-            select u.unitType.id as unitTypeId, count(distinct u.id) as availableCount
+            select u.unitType.id as unitTypeId,
+                   count(distinct u.id) as availableCount,
+                   min(u.monthlyPrice) as minMonthlyPrice
             from StorageUnit u
             where u.facility.id = :facilityId
               and u.status <> com.storage.facility.entity.StorageUnitStatus.INSPECTION
@@ -103,15 +106,35 @@ public interface StorageUnitRepository extends JpaRepository<StorageUnit, Long> 
     List<UnitTotalCount> countTotalByFacility(@Param("facilityId") Long facilityId,
                                               @Param("unitTypeId") Long unitTypeId);
 
+    @Query("""
+            select u.unitType.id as unitTypeId,
+                   min(u.monthlyPrice) as minMonthlyPrice,
+                   max(u.monthlyPrice) as maxMonthlyPrice
+            from StorageUnit u
+            where u.facility.id = :facilityId
+            group by u.unitType.id
+            """)
+    List<UnitTypePriceRange> findPriceRangesByFacility(@Param("facilityId") Long facilityId);
+
     interface UnitTypeAvailability {
         Long getUnitTypeId();
 
         long getAvailableCount();
+
+        BigDecimal getMinMonthlyPrice();
     }
 
     interface UnitTotalCount {
         Long getUnitTypeId();
 
         long getTotalCount();
+    }
+
+    interface UnitTypePriceRange {
+        Long getUnitTypeId();
+
+        BigDecimal getMinMonthlyPrice();
+
+        BigDecimal getMaxMonthlyPrice();
     }
 }

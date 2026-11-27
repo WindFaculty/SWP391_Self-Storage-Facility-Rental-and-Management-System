@@ -1,9 +1,25 @@
 package com.storage.rental.service;
 
-import com.storage.account.repository.UserRepository;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+
+import org.springframework.data.domain.PageRequest;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.storage.account.entity.User;
 import com.storage.account.entity.UserRole;
 import com.storage.account.entity.UserStatus;
+import com.storage.account.repository.UserRepository;
 import com.storage.facility.entity.Facility;
 import com.storage.facility.entity.FacilityStatus;
 import com.storage.facility.entity.StorageUnit;
@@ -15,10 +31,13 @@ import com.storage.payment.entity.BusinessPolicy;
 import com.storage.payment.entity.Invoice;
 import com.storage.payment.repository.BusinessPolicyRepository;
 import com.storage.payment.repository.InvoiceRepository;
+import com.storage.payment.service.RefundService;
 import com.storage.rental.dto.RentalDtos;
+import com.storage.rental.dto.RentalDtos.CancelRentalRequest;
 import com.storage.rental.dto.RentalDtos.HoldRequest;
 import com.storage.rental.dto.RentalDtos.HoldResponse;
 import com.storage.rental.dto.RentalDtos.InvoiceSummary;
+import com.storage.rental.dto.RentalDtos.PaymentOption;
 import com.storage.rental.dto.RentalDtos.RenewalRequest;
 import com.storage.rental.dto.RentalDtos.RenewalResponse;
 import com.storage.rental.dto.RentalDtos.RentalResponse;
@@ -35,21 +54,6 @@ import com.storage.rental.repository.StaffTaskRepository;
 import com.storage.shared.exception.BusinessException;
 import com.storage.shared.exception.ErrorCode;
 import com.storage.shared.exception.NotFoundException;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
-import java.util.EnumSet;
-import java.util.List;
-import java.util.Set;
 
 /**
  * Customer rental lifecycle: hold -> (payment handled elsewhere) -> renewal ->
@@ -75,6 +79,7 @@ public class RentalService {
     private final FacilityRepository facilities;
     private final StorageUnitRepository units;
     private final UserRepository users;
+    private final RefundService refundService;
 
     public RentalService(RentalRepository rentals,
                          RentalRenewalRepository renewals,
@@ -84,7 +89,8 @@ public class RentalService {
                          UnitTypeRepository unitTypes,
                          FacilityRepository facilities,
                          StorageUnitRepository units,
-                         UserRepository users) {
+                         UserRepository users,
+                         RefundService refundService) {
         this.rentals = rentals;
         this.renewals = renewals;
         this.staffTasks = staffTasks;
@@ -94,6 +100,7 @@ public class RentalService {
         this.facilities = facilities;
         this.units = units;
         this.users = users;
+        this.refundService = refundService;
     }
 
     @Transactional
@@ -117,25 +124,128 @@ throw new BusinessException(ErrorCode.BAD_REQUEST,
                 unit.getMonthlyPrice(), Instant.now().plus(HOLD_WINDOW));
         Rental saved = rentals.save(hold);
 
-        BigDecimal deposit = depositOf(unit.getMonthlyPrice(), request.rentalMonths());
-        BigDecimal rent = unit.getMonthlyPrice().multiply(BigDecimal.valueOf(request.rentalMonths()));
-        Invoice invoice = invoices.save(Invoice.create(Invoice.Type.RENTAL, saved.getId(), null, null,
-                "Tiền đặt kho " + unit.getUnitCode() + " (" + request.rentalMonths() + " tháng)",
-                rent.add(deposit), BigDecimal.ZERO, saved.getPaymentExpiresAt()));
+        PaymentOption option = request.paymentOption() == null
+                ? PaymentOption.FULL
+                : request.paymentOption();
+        return createHoldInvoicesAndResponse(saved, unit, request.rentalMonths(), option);
+    }
 
-        return new HoldResponse(toResponse(saved, enrich(saved)), toSummary(invoice, rent, deposit));
+    @Transactional
+    public HoldResponse updatePaymentOption(Long customerId, Long rentalId, PaymentOption option) {
+        expireStaleHolds();
+        Rental rental = ownedRental(customerId, rentalId);
+        if (rental.getStatus() != RentalStatus.PENDING_PAYMENT
+                || !rental.getPaymentExpiresAt().isAfter(Instant.now())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "Chỉ đổi được hình thức thanh toán khi đơn đang chờ thanh toán và còn hạn giữ chỗ");
+        }
+        List<Invoice> existing = invoices.findByRentalIdOrderByCreatedAtDesc(rental.getId());
+        if (existing.stream().anyMatch(inv -> inv.getStatus() == Invoice.Status.PAID)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "Đơn thuê đã có hóa đơn được thanh toán, không thể đổi hình thức thanh toán");
+        }
+        existing.stream()
+                .filter(inv -> inv.getStatus() == Invoice.Status.PENDING)
+                .forEach(Invoice::markCancelled);
+
+        StorageUnit unit = units.findById(rental.getUnitId())
+                .orElseThrow(() -> new NotFoundException(ErrorCode.STORAGE_UNIT_NOT_FOUND));
+        int months = rentalMonthsOf(rental.getStartDate(), rental.getEndDate());
+        return createHoldInvoicesAndResponse(rental, unit, months, option);
+    }
+
+    private HoldResponse createHoldInvoicesAndResponse(Rental rental, StorageUnit unit,
+                                                       int rentalMonths, PaymentOption option) {
+        BigDecimal deposit = depositOf(rental.getPricePerMonth(), rentalMonths);
+        rental.setDepositAmount(deposit);
+        BigDecimal rent = rental.getPricePerMonth().multiply(BigDecimal.valueOf(rentalMonths));
+        if (option == PaymentOption.DEPOSIT) {
+            if (deposit.signum() <= 0) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "Chính sách hiện tại chưa áp dụng thanh toán cọc riêng");
+            }
+            Invoice depositInvoice = invoices.save(Invoice.create(
+                    Invoice.Type.DEPOSIT,
+                    rental.getId(),
+                    null,
+                    null,
+                    "Tiền cọc giữ chỗ kho " + unit.getUnitCode() + " (" + rentalMonths + " tháng)",
+                    deposit,
+                    BigDecimal.ZERO,
+                    rental.getPaymentExpiresAt()));
+            Invoice rentInvoice = invoices.save(Invoice.create(
+                    Invoice.Type.RENTAL,
+                    rental.getId(),
+                    null,
+                    null,
+                    "Tiền thuê kho " + unit.getUnitCode() + " (" + rentalMonths + " tháng - thanh toán khi nhận kho)",
+                    rent,
+                    BigDecimal.ZERO,
+                    remainingRentDueAt(rental.getStartDate())));
+            return new HoldResponse(
+                    toResponse(rental, enrichWithPreferredInvoice(rental, depositInvoice.getId())),
+                    toSummary(depositInvoice, BigDecimal.ZERO, deposit),
+                    toSummary(rentInvoice, rent, BigDecimal.ZERO),
+                    PaymentOption.DEPOSIT);
+        }
+
+        Invoice fullInvoice = invoices.save(Invoice.create(
+                Invoice.Type.RENTAL,
+                rental.getId(),
+                null,
+                null,
+                "Tiền đặt kho " + unit.getUnitCode() + " (" + rentalMonths + " tháng)",
+                rent.add(deposit),
+                BigDecimal.ZERO,
+                rental.getPaymentExpiresAt()));
+        return new HoldResponse(
+                toResponse(rental, enrichWithPreferredInvoice(rental, fullInvoice.getId())),
+                toSummary(fullInvoice, rent, deposit),
+                null,
+                PaymentOption.FULL);
+    }
+
+    private static Instant remainingRentDueAt(LocalDate startDate) {
+        return startDate.plusDays(1).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+    }
+
+    private static int rentalMonthsOf(LocalDate startDate, LocalDate endDate) {
+        int months = 1;
+        while (startDate.plusMonths(months).isBefore(endDate)) {
+            months++;
+        }
+        return months;
     }
 
     @Transactional
     public void cancel(Long customerId, Long rentalId, String reason) {
+        cancel(customerId, rentalId, new CancelRentalRequest(reason, null, null, null));
+    }
+
+    @Transactional
+    public void cancel(Long customerId, Long rentalId, CancelRentalRequest request) {
         Rental rental = ownedRental(customerId, rentalId);
-        if (rental.getStatus() != RentalStatus.PENDING_PAYMENT
-                && rental.getStatus() != RentalStatus.RESERVED) {
+        RentalStatus previousStatus = rental.getStatus();
+        if (previousStatus != RentalStatus.PENDING_PAYMENT
+                && previousStatus != RentalStatus.RESERVED) {
             throw new BusinessException(ErrorCode.BAD_REQUEST,
                     "Chỉ hủy được hợp đồng đang chờ thanh toán hoặc đã giữ chỗ");
         }
         rental.transitionTo(RentalStatus.CANCELLED);
         expirePendingInvoices(rental.getId());
+        if (previousStatus == RentalStatus.RESERVED) {
+            CancelRentalRequest safe = request == null
+                    ? new CancelRentalRequest(null, null, null, null)
+                    : request;
+            refundService.createCancellationRefundIfPaid(
+                    rental,
+                    customerId,
+                    safe.bankName(),
+                    safe.bankAccountNo(),
+                    safe.bankAccountHolder(),
+                    safe.reason()
+            );
+        }
     }
 
     @Transactional
@@ -178,17 +288,36 @@ throw new BusinessException(ErrorCode.BAD_REQUEST,
 
         LocalDate requested = request.requestedDate() == null ? rental.getEndDate() : request.requestedDate();
         if (requested.isBefore(rental.getStartDate())) {
-throw new BusinessException(ErrorCode.BAD_REQUEST,
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
                     "Ngày yêu cầu trả kho không được trước ngày bắt đầu hợp đồng");
+        }
+        boolean anyBankField = hasText(request.bankName())
+                || hasText(request.bankAccountNo())
+                || hasText(request.bankAccountHolder());
+        if (anyBankField) {
+            if (!hasText(request.bankName()) || !hasText(request.bankAccountNo())
+                    || !hasText(request.bankAccountHolder())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "Vui lòng điền đầy đủ tên ngân hàng, số tài khoản và tên chủ tài khoản");
+            }
+            rental.setPayoutBankInfo(request.bankName().trim(), request.bankAccountNo().trim(),
+                    request.bankAccountHolder().trim());
         }
         rental.setAppointmentAt(requested.atStartOfDay(ZoneOffset.UTC).toInstant());
         rental.transitionTo(RentalStatus.RETURN_REQUESTED);
 
         StaffTask task = new StaffTask(staffId, rental.getId(), null, TaskType.RETURN_INSPECTION,
                 requested.atStartOfDay(ZoneOffset.UTC).toInstant());
+        if (hasText(request.note())) {
+            task.setNotes(request.note().trim());
+        }
         staffTasks.save(task);
 
         return new ReturnResponse(toResponse(rental, enrich(rental)));
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     @Transactional
@@ -217,7 +346,8 @@ throw new BusinessException(ErrorCode.BAD_REQUEST,
             return List.of();
         }
         return invoices.findByRentalIdInOrderByCreatedAtDesc(rentalIds).stream()
-                .map(invoice -> new InvoiceSummary(invoice.getId(), invoice.getStatus().name(), null, null,
+                .map(invoice -> new InvoiceSummary(invoice.getId(), invoice.getType().name(),
+                        invoice.getStatus().name(), null, null,
                         invoice.getAmount().subtract(invoice.getDiscountAmount()), invoice.getDueAt()))
                 .toList();
     }
@@ -348,8 +478,8 @@ throw new BusinessException(ErrorCode.BAD_REQUEST,
     }
 
     private InvoiceSummary toSummary(Invoice invoice, BigDecimal rent, BigDecimal deposit) {
-        return new InvoiceSummary(invoice.getId(), invoice.getStatus().name(), rent, deposit,
-                invoice.getAmount().subtract(invoice.getDiscountAmount()), invoice.getDueAt());
+        return new InvoiceSummary(invoice.getId(), invoice.getType().name(), invoice.getStatus().name(),
+                rent, deposit, invoice.getAmount().subtract(invoice.getDiscountAmount()), invoice.getDueAt());
     }
 
     private RentalResponse toResponse(Rental rental, Long facilityId, String facilityName,
@@ -367,15 +497,32 @@ throw new BusinessException(ErrorCode.BAD_REQUEST,
     }
 
     private RentalNames enrich(Rental rental) {
+        return enrichWithPreferredInvoice(rental, null);
+    }
+
+    private RentalNames enrichWithPreferredInvoice(Rental rental, Long preferredInvoiceId) {
         StorageUnit unit = units.findById(rental.getUnitId()).orElse(null);
         if (unit == null) {
             return new RentalNames(null, null, null, null, null, null);
         }
-        // Most recent invoice of any status: the customer uses it to reach billing.
-        Long invoiceId = invoices.findByRentalIdOrderByCreatedAtDesc(rental.getId()).stream()
-                .map(Invoice::getId)
-                .findFirst()
-                .orElse(null);
+        Long invoiceId = preferredInvoiceId;
+        if (invoiceId == null) {
+            // Prefer an unpaid DEPOSIT invoice first, then any PENDING invoice, then most recent.
+            List<Invoice> rentalInvoices = invoices.findByRentalIdOrderByCreatedAtDesc(rental.getId());
+            invoiceId = rentalInvoices.stream()
+                    .filter(inv -> inv.getStatus() == Invoice.Status.PENDING
+                            && inv.getType() == Invoice.Type.DEPOSIT)
+                    .map(Invoice::getId)
+                    .findFirst()
+                    .orElseGet(() -> rentalInvoices.stream()
+                            .filter(inv -> inv.getStatus() == Invoice.Status.PENDING)
+                            .map(Invoice::getId)
+                            .findFirst()
+                            .orElseGet(() -> rentalInvoices.stream()
+                                    .map(Invoice::getId)
+                                    .findFirst()
+                                    .orElse(null)));
+        }
         return new RentalNames(unit.getFacility().getId(), unit.getFacility().getName(),
                 unit.getUnitCode(), unit.getUnitType().getId(), unit.getUnitType().getName(),
                 invoiceId);

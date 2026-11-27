@@ -1,8 +1,22 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { apiClient } from '../../api/client';
+import { queryClient } from '../../app/queryClient';
 import { authApi } from './api/authApi';
 import { AuthContext } from './auth-context';
 import type { AuthUser, LoginRequest, RegisterRequest } from './types';
+
+const clearClientSession = () => {
+  apiClient.clearTokens();
+  queryClient.clear();
+  if (typeof sessionStorage !== 'undefined') {
+    sessionStorage.clear();
+  }
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem('storage_access_token');
+    localStorage.removeItem('storage_refresh_token');
+    localStorage.removeItem('storage_user');
+  }
+};
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -10,12 +24,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [logoutError, setLogoutError] = useState('');
   useEffect(() => {
     let cancelled = false;
-    const expired = () => setUser(null);
+    const expired = () => {
+      clearClientSession();
+      setUser(null);
+    };
     window.addEventListener('auth:expired', expired);
     void authApi.me().then(me => {
       if (!cancelled) { apiClient.setCookieSession(true); setUser(me); }
     }).catch(() => {
-      if (!cancelled) { apiClient.clearTokens(); setUser(null); }
+      if (!cancelled) { clearClientSession(); setUser(null); }
     }).finally(() => { if (!cancelled) setIsLoading(false); });
     return () => { cancelled = true; window.removeEventListener('auth:expired', expired); };
   }, []);
@@ -37,7 +54,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setLogoutError('');
     try {
       await authApi.logout();
-      apiClient.clearTokens();
+      clearClientSession();
       setUser(null);
       return true;
     } catch {

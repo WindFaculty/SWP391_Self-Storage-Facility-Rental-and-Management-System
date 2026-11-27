@@ -104,6 +104,45 @@ class CustomerBillingServiceTest {
         assertEquals("renewal-url", service.createVnPayUrl(1L, 1L, request()));
     }
 
+    @Test
+    void rejectsRemainingRentalInvoiceWhileDepositInvoiceIsStillPending() {
+        Rental rental = rental(Instant.now().plusSeconds(300));
+        ReflectionTestUtils.setField(rental, "id", 1L);
+        Invoice deposit = invoice(Invoice.Type.DEPOSIT);
+        ReflectionTestUtils.setField(deposit, "id", 1L);
+        Invoice rent = invoice(Invoice.Type.RENTAL);
+        ReflectionTestUtils.setField(rent, "id", 2L);
+
+        when(invoices.findById(2L)).thenReturn(Optional.of(rent));
+        when(rentals.findById(1L)).thenReturn(Optional.of(rental));
+        when(invoices.findByRentalIdOrderByCreatedAtDesc(1L)).thenReturn(java.util.List.of(rent, deposit));
+
+        assertThrows(BusinessException.class, () -> service.createVnPayUrl(1L, 2L, request()));
+        verifyNoInteractions(payments);
+    }
+
+    @Test
+    void allowsRemainingRentalInvoiceOnceDepositIsPaidEvenAfterHoldWindow() {
+        Rental rental = rental(Instant.now().minusSeconds(3600));
+        ReflectionTestUtils.setField(rental, "id", 1L);
+        rental.transitionTo(RentalStatus.RESERVED);
+        Invoice deposit = invoice(Invoice.Type.DEPOSIT);
+        ReflectionTestUtils.setField(deposit, "id", 1L);
+        deposit.markPaid();
+        Invoice rent = invoice(Invoice.Type.RENTAL);
+        ReflectionTestUtils.setField(rent, "id", 2L);
+
+        when(invoices.findById(2L)).thenReturn(Optional.of(rent));
+        when(rentals.findById(1L)).thenReturn(Optional.of(rental));
+        when(invoices.findByRentalIdOrderByCreatedAtDesc(1L)).thenReturn(java.util.List.of(rent, deposit));
+        PaymentAttempt attempt = PaymentAttempt.pending(2L, new BigDecimal("100.00"), "VNPAY", "rem");
+        when(payments.startAttempt(eq(2L), eq(new BigDecimal("100.00")), eq("VNPAY"), any()))
+                .thenReturn(attempt);
+        when(gateway.createPaymentUrl(eq(attempt), eq("127.0.0.1"), any(), any())).thenReturn("remaining-url");
+
+        assertEquals("remaining-url", service.createVnPayUrl(1L, 2L, request()));
+    }
+
     private void arrange(Invoice invoice, Rental rental) {
         when(invoices.findById(1L)).thenReturn(Optional.of(invoice));
         when(rentals.findById(1L)).thenReturn(Optional.of(rental));

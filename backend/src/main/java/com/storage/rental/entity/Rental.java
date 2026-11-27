@@ -40,6 +40,9 @@ public class Rental {
     @Column(name = "price_per_month", nullable = false, precision = 14, scale = 2)
     private BigDecimal pricePerMonth;
 
+    @Column(name = "deposit_amount", nullable = false, precision = 14, scale = 2)
+    private BigDecimal depositAmount = BigDecimal.ZERO;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private RentalStatus status;
@@ -62,6 +65,18 @@ public class Rental {
 
     @Column(name = "return_condition")
     private String returnCondition;
+
+    @Column(name = "settled_at")
+    private Instant settledAt;
+
+    @Column(name = "payout_bank_name", length = 100)
+    private String payoutBankName;
+
+    @Column(name = "payout_bank_account_no", length = 50)
+    private String payoutBankAccountNo;
+
+    @Column(name = "payout_bank_account_holder", length = 120)
+    private String payoutBankAccountHolder;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -138,6 +153,29 @@ public class Rental {
         this.returnCondition = returnCondition;
     }
 
+    public void setDepositAmount(BigDecimal depositAmount) {
+        if (depositAmount == null || depositAmount.signum() < 0) {
+            throw new IllegalArgumentException("depositAmount must be >= 0");
+        }
+        this.depositAmount = depositAmount;
+    }
+
+    public void updateReturnCondition(String returnCondition) {
+        if (returnCondition != null && !returnCondition.isBlank()) {
+            this.returnCondition = returnCondition;
+        }
+    }
+
+    public void markSettled(Instant at) {
+        this.settledAt = Objects.requireNonNull(at, "settledAt");
+    }
+
+    public void setPayoutBankInfo(String bankName, String accountNo, String accountHolder) {
+        this.payoutBankName = bankName;
+        this.payoutBankAccountNo = accountNo;
+        this.payoutBankAccountHolder = accountHolder;
+    }
+
     public Long getId() {
         return id;
     }
@@ -166,6 +204,10 @@ public class Rental {
         return pricePerMonth;
     }
 
+    public BigDecimal getDepositAmount() {
+        return depositAmount == null ? BigDecimal.ZERO : depositAmount;
+    }
+
     public RentalStatus getStatus() {
         return status;
     }
@@ -192,6 +234,22 @@ public class Rental {
 
     public String getReturnCondition() {
         return returnCondition;
+    }
+
+    public Instant getSettledAt() {
+        return settledAt;
+    }
+
+    public String getPayoutBankName() {
+        return payoutBankName;
+    }
+
+    public String getPayoutBankAccountNo() {
+        return payoutBankAccountNo;
+    }
+
+    public String getPayoutBankAccountHolder() {
+        return payoutBankAccountHolder;
     }
 
     public Instant getCreatedAt() {

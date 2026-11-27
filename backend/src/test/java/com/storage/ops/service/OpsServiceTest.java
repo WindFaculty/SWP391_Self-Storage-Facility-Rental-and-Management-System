@@ -13,10 +13,16 @@ import com.storage.facility.repository.UnitTypeRepository;
 import com.storage.facility.service.FacilityAccessService;
 import com.storage.ops.dto.OpsDtos.AssignTaskInput;
 import com.storage.ops.dto.OpsDtos.FacilityDashboard;
+import com.storage.ops.dto.OpsDtos.HandoverInput;
+import com.storage.ops.dto.OpsDtos.RentalDto;
 import com.storage.ops.dto.OpsDtos.StaffTaskDto;
 import com.storage.ops.dto.OpsDtos.TaskList;
 import com.storage.ops.dto.OpsDtos.TicketTaskPair;
+import com.storage.payment.entity.Invoice;
+import com.storage.payment.entity.PaymentAttempt;
 import com.storage.payment.repository.InvoiceRepository;
+import com.storage.payment.repository.PaymentAttemptRepository;
+import com.storage.rental.entity.AccessMethod;
 import com.storage.rental.entity.Rental;
 import com.storage.rental.entity.RentalStatus;
 import com.storage.rental.entity.StaffTask;
@@ -67,6 +73,7 @@ class OpsServiceTest {
     @Mock private StaffTaskRepository staffTasks;
     @Mock private UserRepository users;
     @Mock private InvoiceRepository invoices;
+    @Mock private PaymentAttemptRepository paymentAttempts;
     @Mock private SupportTicketRepository tickets;
     @Mock private FacilityAccessService facilityAccess;
     @Mock private Analytics analytics;
@@ -77,7 +84,7 @@ class OpsServiceTest {
     @BeforeEach
     void setUp() {
         service = new OpsService(facilities, unitTypes, units, rentals, staffTasks, users,
-                invoices, tickets, facilityAccess, analytics, rentalService);
+                invoices, paymentAttempts, tickets, facilityAccess, analytics, rentalService);
     }
 
     @AfterEach
@@ -242,6 +249,65 @@ class OpsServiceTest {
 
         assertThat(dashboard.tasksOpen()).isEqualTo(1L);
         verify(rentalService).markOverdueRentals();
+    }
+
+    @Test
+    void completeHandoverBlocksDepositOnlyRentalUntilRemainingRentPaidAndCounterConfirmEnablesIt() {
+        Facility facility = new Facility();
+        ReflectionTestUtils.setField(facility, "id", 1L);
+        UnitType unitType = new UnitType();
+        ReflectionTestUtils.setField(unitType, "id", 2L);
+        unitType.setName("Locker");
+        StorageUnit unit = new StorageUnit();
+        ReflectionTestUtils.setField(unit, "id", 10L);
+        unit.setFacility(facility);
+        unit.setUnitType(unitType);
+        unit.setUnitCode("CG-A01");
+        unit.setStatus(com.storage.facility.entity.StorageUnitStatus.AVAILABLE);
+
+        User staff = user(7L, 1L, UserRole.FACILITY_STAFF, "Nhân viên A");
+        User customer = user(90L, null, UserRole.CUSTOMER, "Khách A");
+        authenticate(staff);
+
+        Rental rental = Rental.createHold(90L, 10L, LocalDate.now(), LocalDate.now().plusMonths(1),
+                new BigDecimal("2100000.00"), Instant.now().plusSeconds(900));
+        ReflectionTestUtils.setField(rental, "id", 100L);
+        rental.transitionTo(RentalStatus.RESERVED);
+
+        StaffTask handover = new StaffTask(7L, 100L, null, TaskType.HANDOVER, Instant.now());
+        ReflectionTestUtils.setField(handover, "id", 55L);
+
+        Invoice deposit = Invoice.create(Invoice.Type.DEPOSIT, 100L, null, null,
+                "Tiền cọc", new BigDecimal("315000.00"), BigDecimal.ZERO, Instant.now().plusSeconds(900));
+        deposit.markPaid();
+        Invoice rent = Invoice.create(Invoice.Type.RENTAL, 100L, null, null,
+                "Tiền thuê", new BigDecimal("2100000.00"), BigDecimal.ZERO, Instant.now().plusSeconds(86400));
+        ReflectionTestUtils.setField(rent, "id", 202L);
+
+        when(staffTasks.findById(55L)).thenReturn(Optional.of(handover));
+        when(rentals.findById(100L)).thenReturn(Optional.of(rental));
+        when(units.findById(10L)).thenReturn(Optional.of(unit));
+        when(invoices.findByRentalIdOrderByCreatedAtDesc(100L)).thenReturn(List.of(rent, deposit));
+
+        assertThatThrownBy(() -> service.completeHandover(55L, new HandoverInput(AccessMethod.KEY, "OK")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("chưa thanh toán đủ");
+
+        when(rentals.findAllById(anyCollection())).thenReturn(List.of(rental));
+        when(units.findAllById(anyCollection())).thenReturn(List.of(unit));
+        when(users.findAllById(anyCollection())).thenReturn(List.of(customer, staff));
+        when(staffTasks.findByRentalIdIn(any())).thenReturn(List.of(handover));
+        when(invoices.findByRentalIdIn(any())).thenReturn(List.of(rent, deposit));
+        when(paymentAttempts.save(any(PaymentAttempt.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        RentalDto confirmed = service.confirmRentalPayment(100L);
+        assertThat(confirmed.paymentState()).isEqualTo("PAID");
+        assertThat(confirmed.remainingAmount()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(rent.getStatus()).isEqualTo(Invoice.Status.PAID);
+
+        when(units.findWithLockById(10L)).thenReturn(Optional.of(unit));
+        service.completeHandover(55L, new HandoverInput(AccessMethod.KEY, "Kho sạch"));
+        assertThat(rental.getStatus()).isEqualTo(RentalStatus.ACTIVE);
     }
 
     private static Long eqListFacility() {

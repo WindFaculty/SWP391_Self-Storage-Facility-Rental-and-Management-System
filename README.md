@@ -21,7 +21,7 @@ Hệ thống cho thuê và quản lý kho tự lưu trữ (self-storage), phục
 ## Cấu trúc thư mục
 
 ```
-backend/    Spring Boot API (port 8088, base path /api/v1)
+backend/    Spring Boot API (port 8080, base path /api/v1)
 frontend/   React SPA (Vite dev server port 5173)
 sql/        ERD và schema database (MySQL)
 docs/       Tài liệu kiến trúc, API, quy trình QA
@@ -44,8 +44,8 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1
 Script tự: kiểm tra port, `npm ci` nếu thiếu `node_modules`, rồi chạy backend và frontend. Log ghi tại `.run/`.
 
 - Frontend: http://localhost:5173
-- Backend API: http://localhost:8088/api/v1
-- Swagger UI: http://localhost:8088/api/v1/swagger-ui.html
+- Backend API: http://localhost:8080/api/v1
+- Swagger UI: http://localhost:8080/api/v1/swagger-ui.html
 
 Kiểm tra nhanh mà không giữ server: `.\run.ps1 -SmokeTest`
 

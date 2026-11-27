@@ -2,7 +2,7 @@
 // backend: catalog page (public) and the authenticated FE2 workspace.
 import { test, expect } from '@playwright/test';
 
-const BACKEND = 'http://localhost:8088/api/v1';
+const BACKEND = 'http://localhost:8080/api/v1';
 
 async function token(email: string, password: string) {
   const res = await fetch(`${BACKEND}/auth/login`, {

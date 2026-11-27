@@ -29,4 +29,6 @@ export interface FacilityUnitTypeAvailability {
   unitTypeId: string | number;
   availableCount: number;
   totalCount: number;
+  monthlyPrice?: number | null;
+  depositPercent?: number | null;
 }

@@ -3,7 +3,7 @@ import type { Facility, FacilityUnitTypeAvailability, UnitType } from '../types'
 import type { WarehouseImage } from '../../../components/media/images'
 
 export interface PublicUnit {
-  id: number; unitCode: string; unitTypeId: number; unitTypeName: string; sizeM2: number
+  id: number; unitCode: string; unitTypeId: number; unitTypeName: string; sizeM2: number; monthlyPrice?: number
   imageUrl?: string | null; images: WarehouseImage[]
 }
 export interface PublicUnitPage { content: PublicUnit[]; page: number; size: number; totalElements: number; totalPages: number }

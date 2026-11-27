@@ -22,5 +22,5 @@ public final class MediaDtos {
         }
     }
     public record PublicUnit(Long id, String unitCode, Long unitTypeId, String unitTypeName,
-                             BigDecimal sizeM2, String imageUrl, List<ImageDto> images) {}
+                             BigDecimal sizeM2, BigDecimal monthlyPrice, String imageUrl, List<ImageDto> images) {}
 }

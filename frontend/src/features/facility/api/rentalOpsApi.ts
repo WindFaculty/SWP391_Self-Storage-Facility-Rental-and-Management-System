@@ -19,6 +19,7 @@ export interface ReturnInput { condition: string }
 export interface UnitInspectionInput { result: UnitInspectionResult; notes: string }
 
 export const assignTask = (input: AssignTaskInput): Promise<StaffTask> => api.post('/ops/tasks', input)
+export const confirmRentalPayment = (rentalId: number): Promise<Rental> => api.post(`/ops/rentals/${rentalId}/confirm-payment`, {})
 export const startTask = (taskId: number): Promise<StaffTask> => api.post(`/ops/tasks/${taskId}/start`, {})
 export const completeTask = (taskId: number, notes: string): Promise<StaffTask> => api.post(`/ops/tasks/${taskId}/complete`, { notes })
 export const completeHandover = (taskId: number, input: HandoverInput): Promise<{ task: StaffTask; rental: Rental }> => api.post(`/ops/tasks/${taskId}/handover`, input)

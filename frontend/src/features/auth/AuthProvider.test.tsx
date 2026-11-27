@@ -4,6 +4,7 @@ import { AuthProvider } from './AuthProvider';
 import { useAuth } from './useAuth';
 import { authApi } from './api/authApi';
 import { apiClient } from '../../api/client';
+import { queryClient } from '../../app/queryClient';
 
 vi.mock('./api/authApi', () => ({ authApi: {
   me: vi.fn(), cookieLogin: vi.fn(), cookieRegister: vi.fn(), logout: vi.fn(),
@@ -36,14 +37,20 @@ describe('cookie authentication', () => {
     expect(authApi.cookieLogin).toHaveBeenCalledWith({ email: 'customer@example.com', password: 'password' });
     expect(authApi.me).toHaveBeenCalledTimes(2);
   });
-  it('waits for server logout and clears the authenticated state', async () => {
+  it('waits for server logout and clears the authenticated state, storage, and query cache', async () => {
     vi.mocked(authApi.me).mockResolvedValue(customer);
     vi.mocked(authApi.logout).mockResolvedValue({});
+    sessionStorage.setItem('active_section', 'facility-1');
+    localStorage.setItem('storage_user', JSON.stringify(customer));
+    queryClient.setQueryData(['workspace-facilities'], [{ id: 1 }]);
     render(<AuthProvider><SessionProbe /></AuthProvider>);
     await screen.findByText('CUSTOMER');
     fireEvent.click(screen.getByText('Logout'));
     await screen.findByText('anonymous');
     expect(authApi.logout).toHaveBeenCalledOnce();
+    expect(sessionStorage.length).toBe(0);
+    expect(localStorage.getItem('storage_user')).toBeNull();
+    expect(queryClient.getQueryData(['workspace-facilities'])).toBeUndefined();
   });
   it('keeps the user signed in and shows an alert when server logout fails', async () => {
     vi.mocked(authApi.me).mockResolvedValue(customer);

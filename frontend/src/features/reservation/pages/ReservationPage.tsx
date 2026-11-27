@@ -8,7 +8,7 @@ import { ErrorState } from '../../../components/ui/ErrorState';
 import { LoadingSpinner } from '../../../components/ui/LoadingSpinner';
 import { StatusLabel } from '../../../components/ui/StatusLabel';
 import { cn } from '../../../lib/cn';
-import { formatArea, formatCurrency, formatDate, formatDateTime } from '../../../lib/format';
+import { formatArea, formatCurrency, formatDate, formatDateTime, formatPriceRange } from '../../../lib/format';
 import { getRentalStatusDisplay, INVOICE_STATUS_DISPLAY } from '../../../lib/statusMappings';
 import { useCreateVnPayUrl } from '../../billing/hooks/usePayment';
 import {
@@ -19,12 +19,16 @@ import {
   useAvailability,
   useFacilities,
   useFacility,
+  useFacilityUnitTypes,
   useUnitTypes,
 } from '../../catalog/hooks/useCatalog';
 import { buildRentalRange, isValidIsoDate, todayIso } from '../../catalog/lib/rentalRange';
 import { useCreateHold } from '../../rental/hooks/useRentals';
-import type { HoldResponse } from '../../rental/types';
-import { estimateRent } from '../lib/estimate';
+import type { HoldResponse, PaymentOption } from '../../rental/types';
+import { estimateDeposit, estimateRent } from '../lib/estimate';
+
+const percentFormatter = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
+const formatDepositPercent = (percent: number): string => `${percentFormatter.format(percent)}%`;
 
 type Step = 1 | 2 | 3;
 
@@ -46,11 +50,73 @@ const SummaryRow = ({ label, children }: SummaryRowProps) => (
   </div>
 );
 
+const PAYMENT_OPTION_CHOICES: {
+  id: PaymentOption;
+  title: string;
+  description: string;
+}[] = [
+    {
+      id: 'FULL',
+      title: 'Thanh toán tất cả',
+      description: 'Thanh toán toàn bộ tiền thuê và tiền cọc ngay khi giữ chỗ.',
+    },
+    {
+      id: 'DEPOSIT',
+      title: 'Thanh toán cọc thôi',
+      description:
+        'Chỉ thanh toán tiền cọc để giữ chỗ; phần tiền thuê còn lại thanh toán đầy đủ khi nhận kho.',
+    },
+  ];
+
+interface PaymentOptionSelectorProps {
+  value: PaymentOption;
+  disabled?: boolean;
+  onChange: (next: PaymentOption) => void;
+}
+
+const PaymentOptionSelector = ({ value, disabled = false, onChange }: PaymentOptionSelectorProps) => (
+  <fieldset className="flex flex-col gap-2.5" disabled={disabled}>
+    <legend className="text-label font-medium text-text-main">Hình thức thanh toán</legend>
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {PAYMENT_OPTION_CHOICES.map((choice) => {
+        const selected = value === choice.id;
+        return (
+          <label
+            key={choice.id}
+            className={cn(
+              'flex cursor-pointer items-start gap-3 rounded-lg border p-4 transition-colors',
+              selected
+                ? 'border-primary bg-forest-tint/40'
+                : 'border-border-hairline bg-surface hover:border-primary/40',
+              disabled && 'cursor-not-allowed opacity-70',
+            )}
+          >
+            <input
+              type="radio"
+              name="payment-option"
+              value={choice.id}
+              checked={selected}
+              disabled={disabled}
+              onChange={() => onChange(choice.id)}
+              className="mt-0.5 size-4 cursor-pointer accent-primary"
+            />
+            <span className="flex flex-col gap-1">
+              <span className="text-body-medium text-text-main">{choice.title}</span>
+              <span className="text-table text-text-muted">{choice.description}</span>
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  </fieldset>
+);
+
 export const ReservationPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [step, setStep] = useState<Step>(1);
   const [note, setNote] = useState('');
+  const [paymentOption, setPaymentOption] = useState<PaymentOption>('FULL');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [holdResult, setHoldResult] = useState<HoldResponse | null>(null);
@@ -68,6 +134,7 @@ export const ReservationPage = () => {
 
   const facilitiesQuery = useFacilities();
   const unitTypesQuery = useUnitTypes();
+  const facilityUnitTypesQuery = useFacilityUnitTypes(filters.facilityId);
   const facilityQuery = useFacility(filters.facilityId);
   const range = buildRentalRange(filters.startDate, filters.months);
   const availabilityQuery = useAvailability(
@@ -77,20 +144,39 @@ export const ReservationPage = () => {
   const createVnPayUrl = useCreateVnPayUrl();
 
   const facility = facilityQuery.data ?? null;
+  const activeUnitTypes = facilityUnitTypesQuery.data ?? unitTypesQuery.data ?? [];
   const unitType =
-    (unitTypesQuery.data ?? []).find(
+    activeUnitTypes.find(
       (item) => String(item.id) === String(filters.unitTypeId),
     ) ?? null;
-  const availableCount = availabilityQuery.isSuccess
-    ? ((availabilityQuery.data ?? []).find(
-        (row) =>
-          String(row.facilityId) === String(filters.facilityId) &&
-          String(row.unitTypeId) === String(filters.unitTypeId),
-      )?.availableCount ?? 0)
+  const availabilityRow = availabilityQuery.isSuccess
+    ? (availabilityQuery.data ?? []).find(
+      (row) =>
+        String(row.facilityId) === String(filters.facilityId) &&
+        String(row.unitTypeId) === String(filters.unitTypeId),
+    )
     : undefined;
-  const estimate = unitType
-    ? estimateRent(unitType.minMonthlyPrice, unitType.maxMonthlyPrice, filters.months)
+  const availableCount = availabilityQuery.isSuccess
+    ? (availabilityRow?.availableCount ?? 0)
+    : undefined;
+  const monthlyPriceRange =
+    typeof availabilityRow?.monthlyPrice === 'number'
+      ? { min: availabilityRow.monthlyPrice, max: availabilityRow.monthlyPrice }
+      : unitType
+        ? { min: unitType.minMonthlyPrice, max: unitType.maxMonthlyPrice }
+        : null;
+  const estimate = monthlyPriceRange
+    ? estimateRent(monthlyPriceRange.min, monthlyPriceRange.max, filters.months)
     : null;
+  const depositPercent =
+    typeof availabilityRow?.depositPercent === 'number'
+      ? availabilityRow.depositPercent
+      : (availabilityQuery.data ?? []).find((row) => typeof row.depositPercent === 'number')
+        ?.depositPercent;
+  const depositEstimate =
+    estimate && typeof depositPercent === 'number'
+      ? estimateDeposit(estimate, depositPercent)
+      : null;
 
   const goToStep = (next: Step) => {
     setError(null);
@@ -121,11 +207,15 @@ export const ReservationPage = () => {
         startDate: range.startDate,
         rentalMonths: filters.months,
         note: note.trim() ? note.trim() : undefined,
+        paymentOption,
       },
       {
         onSuccess: (result) => {
           setError(null);
           setHoldResult(result);
+          if (result.paymentOption) {
+            setPaymentOption(result.paymentOption);
+          }
         },
         onError: (err) => {
           setError(
@@ -153,7 +243,9 @@ export const ReservationPage = () => {
   };
 
   if (holdResult) {
-    const { rental, invoice } = holdResult;
+    const { rental, invoice, remainingInvoice } = holdResult;
+    const activeOption: PaymentOption = holdResult.paymentOption ?? 'FULL';
+    const isDepositOnly = activeOption === 'DEPOSIT';
     const rentalStatus = getRentalStatusDisplay(rental.status);
     return (
       <section className="page-container px-4 py-16 sm:px-6 lg:px-10">
@@ -161,8 +253,9 @@ export const ReservationPage = () => {
           <CheckCircle2 className="size-10 text-success" aria-hidden="true" />
           <h1 className="text-page-title text-text-main">Đã giữ chỗ thành công</h1>
           <p className="max-w-lg text-body text-text-muted">
-            Kho đã được khóa lịch cho kỳ thuê của bạn. Hoàn tất thanh toán để hợp đồng được xác
-            nhận.
+            {isDepositOnly
+              ? 'Kho đã được khóa lịch cho kỳ thuê của bạn. Thanh toán tiền cọc để xác nhận giữ chỗ; phần tiền thuê còn lại sẽ thanh toán đầy đủ khi nhận kho.'
+              : 'Kho đã được khóa lịch cho kỳ thuê của bạn. Hoàn tất thanh toán để hợp đồng được xác nhận.'}
           </p>
         </div>
 
@@ -183,24 +276,54 @@ export const ReservationPage = () => {
               <strong className="text-warning">{formatDateTime(rental.holdExpiresAt)}</strong>
             </SummaryRow>
           ) : null}
+          <SummaryRow label="Hình thức thanh toán">
+            {isDepositOnly ? 'Thanh toán cọc trước (trả phần thuê khi nhận kho)' : 'Thanh toán tất cả'}
+          </SummaryRow>
           {invoice ? (
-            <>
-              <SummaryRow label="Hóa đơn">
-                <StatusLabel
-                  label={INVOICE_STATUS_DISPLAY[invoice.status].label}
-                  tone={INVOICE_STATUS_DISPLAY[invoice.status].tone}
-                />
-              </SummaryRow>
-              {typeof invoice.rentAmount === 'number' ? (
-                <SummaryRow label="Tiền thuê">{formatCurrency(invoice.rentAmount)}</SummaryRow>
-              ) : null}
-              {typeof invoice.depositAmount === 'number' ? (
-                <SummaryRow label="Tiền cọc">{formatCurrency(invoice.depositAmount)}</SummaryRow>
-              ) : null}
-              <SummaryRow label="Tổng cần thanh toán">
-                <strong className="text-body-medium">{formatCurrency(invoice.totalAmount)}</strong>
-              </SummaryRow>
-            </>
+            isDepositOnly ? (
+              <>
+                <SummaryRow label="Hóa đơn tiền cọc">
+                  <StatusLabel
+                    label={INVOICE_STATUS_DISPLAY[invoice.status].label}
+                    tone={INVOICE_STATUS_DISPLAY[invoice.status].tone}
+                  />
+                </SummaryRow>
+                <SummaryRow label="Tiền cọc cần thanh toán ngay">
+                  <strong className="text-body-medium">{formatCurrency(invoice.totalAmount)}</strong>
+                </SummaryRow>
+                {remainingInvoice ? (
+                  <>
+                    <SummaryRow label="Hóa đơn tiền thuê (khi nhận kho)">
+                      <StatusLabel
+                        label={INVOICE_STATUS_DISPLAY[remainingInvoice.status].label}
+                        tone={INVOICE_STATUS_DISPLAY[remainingInvoice.status].tone}
+                      />
+                    </SummaryRow>
+                    <SummaryRow label="Tiền thuê thanh toán khi nhận kho">
+                      {formatCurrency(remainingInvoice.totalAmount)}
+                    </SummaryRow>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <SummaryRow label="Hóa đơn">
+                  <StatusLabel
+                    label={INVOICE_STATUS_DISPLAY[invoice.status].label}
+                    tone={INVOICE_STATUS_DISPLAY[invoice.status].tone}
+                  />
+                </SummaryRow>
+                {typeof invoice.rentAmount === 'number' ? (
+                  <SummaryRow label="Tiền thuê">{formatCurrency(invoice.rentAmount)}</SummaryRow>
+                ) : null}
+                {typeof invoice.depositAmount === 'number' ? (
+                  <SummaryRow label="Tiền cọc">{formatCurrency(invoice.depositAmount)}</SummaryRow>
+                ) : null}
+                <SummaryRow label="Tổng cần thanh toán">
+                  <strong className="text-body-medium">{formatCurrency(invoice.totalAmount)}</strong>
+                </SummaryRow>
+              </>
+            )
           ) : null}
         </div>
 
@@ -213,7 +336,7 @@ export const ReservationPage = () => {
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           {invoice && invoice.status === 'PENDING' ? (
             <Button isLoading={createVnPayUrl.isPending} onClick={handlePay}>
-              Thanh toán ngay qua VNPay
+              {isDepositOnly ? 'Thanh toán tiền cọc qua VNPay' : 'Thanh toán ngay qua VNPay'}
             </Button>
           ) : null}
           <Button variant="outline" onClick={() => navigate('/my-rentals')}>
@@ -351,16 +474,61 @@ export const ReservationPage = () => {
                 <StatusLabel label="Hết kho trong kỳ này" tone="neutral" />
               )}
             </SummaryRow>
+            {monthlyPriceRange ? (
+              <SummaryRow label="Tiền thuê hàng tháng">
+                {formatPriceRange(monthlyPriceRange.min, monthlyPriceRange.max)}/tháng
+              </SummaryRow>
+            ) : null}
             {estimate ? (
               <SummaryRow label="Tiền thuê dự kiến">
-                {formatCurrency(estimate.minTotal)} – {formatCurrency(estimate.maxTotal)}
+                {formatPriceRange(estimate.minTotal, estimate.maxTotal)}
               </SummaryRow>
+            ) : null}
+            {estimate && (availabilityQuery.isPending || depositEstimate) ? (
+              <SummaryRow label="Tiền cọc">
+                {availabilityQuery.isPending ? (
+                  'Đang tính…'
+                ) : depositEstimate ? (
+                  <>
+                    {formatPriceRange(depositEstimate.minAmount, depositEstimate.maxAmount)}{' '}
+                    <span className="text-text-muted">
+                      ({formatDepositPercent(depositEstimate.percent)})
+                    </span>
+                  </>
+                ) : null}
+              </SummaryRow>
+            ) : null}
+            {estimate && depositEstimate ? (
+              paymentOption === 'DEPOSIT' ? (
+                <>
+                  <SummaryRow label="Thanh toán ngay (tiền cọc)">
+                    <strong className="text-body-medium">
+                      {formatPriceRange(depositEstimate.minAmount, depositEstimate.maxAmount)}
+                    </strong>
+                  </SummaryRow>
+                  <SummaryRow label="Thanh toán khi nhận kho (tiền thuê)">
+                    {formatPriceRange(estimate.minTotal, estimate.maxTotal)}
+                  </SummaryRow>
+                </>
+              ) : (
+                <SummaryRow label="Tổng thanh toán ngay">
+                  <strong className="text-body-medium">
+                    {formatPriceRange(
+                      estimate.minTotal + depositEstimate.minAmount,
+                      estimate.maxTotal + depositEstimate.maxAmount,
+                    )}
+                  </strong>
+                </SummaryRow>
+              )
             ) : null}
           </div>
 
+          <PaymentOptionSelector value={paymentOption} onChange={setPaymentOption} />
+
           <p className="text-table text-text-muted">
             Tiền cọc và tổng phải trả cuối cùng được xác nhận ngay khi giữ chỗ, theo chính sách phí
-            đang áp dụng. Giá thuê phụ thuộc kho cụ thể được hệ thống gán.
+            đang áp dụng. Nếu chọn thanh toán cọc trước, phần tiền thuê còn lại phải thanh toán đầy
+            đủ khi nhận kho.
           </p>
 
           {availableCount === 0 ? (
@@ -392,16 +560,58 @@ export const ReservationPage = () => {
               {formatDate(range.startDate)} – {formatDate(range.endDate)} ({filters.months} tháng)
             </SummaryRow>
             {note.trim() ? <SummaryRow label="Ghi chú">{note.trim()}</SummaryRow> : null}
+            {monthlyPriceRange ? (
+              <SummaryRow label="Tiền thuê hàng tháng">
+                {formatPriceRange(monthlyPriceRange.min, monthlyPriceRange.max)}/tháng
+              </SummaryRow>
+            ) : null}
             {estimate ? (
               <SummaryRow label="Tiền thuê dự kiến">
-                {formatCurrency(estimate.minTotal)} – {formatCurrency(estimate.maxTotal)}
+                {formatPriceRange(estimate.minTotal, estimate.maxTotal)}
               </SummaryRow>
+            ) : null}
+            {depositEstimate ? (
+              <SummaryRow label="Tiền cọc">
+                {formatPriceRange(depositEstimate.minAmount, depositEstimate.maxAmount)}{' '}
+                <span className="text-text-muted">
+                  ({formatDepositPercent(depositEstimate.percent)})
+                </span>
+              </SummaryRow>
+            ) : null}
+            <SummaryRow label="Hình thức thanh toán">
+              {paymentOption === 'DEPOSIT'
+                ? 'Thanh toán cọc thôi (trả tiền thuê khi nhận kho)'
+                : 'Thanh toán tất cả'}
+            </SummaryRow>
+            {estimate && depositEstimate ? (
+              paymentOption === 'DEPOSIT' ? (
+                <>
+                  <SummaryRow label="Thanh toán ngay (tiền cọc)">
+                    <strong className="text-body-medium">
+                      {formatPriceRange(depositEstimate.minAmount, depositEstimate.maxAmount)}
+                    </strong>
+                  </SummaryRow>
+                  <SummaryRow label="Thanh toán khi nhận kho (tiền thuê)">
+                    {formatPriceRange(estimate.minTotal, estimate.maxTotal)}
+                  </SummaryRow>
+                </>
+              ) : (
+                <SummaryRow label="Tổng thanh toán ngay">
+                  <strong className="text-body-medium">
+                    {formatPriceRange(
+                      estimate.minTotal + depositEstimate.minAmount,
+                      estimate.maxTotal + depositEstimate.maxAmount,
+                    )}
+                  </strong>
+                </SummaryRow>
+              )
             ) : null}
           </div>
 
           <p className="text-table text-text-muted">
-            Khi xác nhận, hệ thống sẽ khóa lịch kho, gán một kho cụ thể và tạo hóa đơn trong thời
-            gian giữ chỗ. Bạn cần thanh toán trước khi hết hạn giữ chỗ.
+            {paymentOption === 'DEPOSIT'
+              ? 'Khi xác nhận, hệ thống sẽ khóa lịch kho và tạo hóa đơn tiền cọc (thanh toán trước khi hết hạn giữ chỗ) cùng hóa đơn tiền thuê thanh toán khi nhận kho.'
+              : 'Khi xác nhận, hệ thống sẽ khóa lịch kho, gán một kho cụ thể và tạo hóa đơn trong thời gian giữ chỗ. Bạn cần thanh toán trước khi hết hạn giữ chỗ.'}
           </p>
 
           <div className="flex flex-wrap gap-3">

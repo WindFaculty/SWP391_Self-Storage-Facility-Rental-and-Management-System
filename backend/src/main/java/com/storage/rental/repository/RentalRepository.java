@@ -2,7 +2,9 @@ package com.storage.rental.repository;
 
 import com.storage.rental.entity.Rental;
 import com.storage.rental.entity.RentalStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -13,6 +15,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 public interface RentalRepository extends JpaRepository<Rental, Long> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Rental> findWithLockById(Long id);
 
     List<Rental> findByCustomerIdOrderByCreatedAtDesc(Long customerId);
 

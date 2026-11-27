@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { NavLink } from 'react-router-dom'
+import { NavLink, useNavigate } from 'react-router-dom'
 import {
   Activity,
   BadgePercent,
@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   LayoutGrid,
   ListChecks,
+  RotateCcw,
   ShieldCheck,
   Warehouse,
   X,
@@ -52,6 +53,12 @@ const MENU_GROUPS: MenuGroup[] = [
         title: 'Hợp đồng & Phân công',
         path: '/facility/rentals',
         icon: ClipboardCheck,
+        roles: ['FACILITY_MANAGER'],
+      },
+      {
+        title: 'Hoàn tiền & Quyết toán',
+        path: '/facility/refunds',
+        icon: RotateCcw,
         roles: ['FACILITY_MANAGER'],
       },
       {
@@ -123,6 +130,15 @@ interface WorkspaceSidebarProps {
 export function WorkspaceSidebar({ mobileOpen = false, onCloseMobile }: WorkspaceSidebarProps) {
   const { user } = useSession()
   const { logout } = useAuth()
+  const navigate = useNavigate()
+
+  const handleLogout = async () => {
+    const loggedOut = await logout()
+    onCloseMobile?.()
+    if (loggedOut) {
+      navigate('/auth', { replace: true, state: null })
+    }
+  }
 
   useEffect(() => {
     if (!mobileOpen || !onCloseMobile) return
@@ -227,7 +243,7 @@ export function WorkspaceSidebar({ mobileOpen = false, onCloseMobile }: Workspac
           </div>
           <button
             type="button"
-            onClick={() => void logout()}
+            onClick={() => void handleLogout()}
             className="w-full cursor-pointer rounded-md px-3 py-2 text-left text-label-help text-text-muted hover:bg-surface-muted"
           >
             Đăng xuất

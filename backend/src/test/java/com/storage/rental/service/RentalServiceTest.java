@@ -1,5 +1,26 @@
 package com.storage.rental.service;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import org.mockito.Mock;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+
 import com.storage.account.entity.User;
 import com.storage.account.entity.UserRole;
 import com.storage.account.entity.UserStatus;
@@ -14,6 +35,10 @@ import com.storage.payment.entity.BusinessPolicy;
 import com.storage.payment.entity.Invoice;
 import com.storage.payment.repository.BusinessPolicyRepository;
 import com.storage.payment.repository.InvoiceRepository;
+import com.storage.payment.service.RefundService;
+import com.storage.rental.dto.RentalDtos.HoldRequest;
+import com.storage.rental.dto.RentalDtos.HoldResponse;
+import com.storage.rental.dto.RentalDtos.PaymentOption;
 import com.storage.rental.dto.RentalDtos.ReturnRequest;
 import com.storage.rental.entity.Rental;
 import com.storage.rental.entity.RentalStatus;
@@ -21,27 +46,6 @@ import com.storage.rental.entity.StaffTask;
 import com.storage.rental.repository.RentalRenewalRepository;
 import com.storage.rental.repository.RentalRepository;
 import com.storage.rental.repository.StaffTaskRepository;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
-
-import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.List;
-import java.util.Optional;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class RentalServiceTest {
@@ -55,13 +59,14 @@ class RentalServiceTest {
     @Mock private FacilityRepository facilities;
     @Mock private StorageUnitRepository units;
     @Mock private UserRepository users;
+    @Mock private RefundService refundService;
 
     private RentalService service;
 
     @BeforeEach
     void setUp() {
         service = new RentalService(rentals, renewals, staffTasks, invoices, policies,
-                unitTypes, facilities, units, users);
+                unitTypes, facilities, units, users, refundService);
     }
 
     @Test
@@ -96,12 +101,16 @@ class RentalServiceTest {
                 .thenReturn(List.of(staff9, staff4));
         lenient().when(invoices.findByRentalIdOrderByCreatedAtDesc(100L)).thenReturn(List.of());
 
-        service.requestReturn(50L, 100L, new ReturnRequest(LocalDate.now().plusDays(1), "Trả sớm"));
+        service.requestReturn(50L, 100L, new ReturnRequest(
+                LocalDate.now().plusDays(1), "Trả sớm", "Vietcombank", "0123456789", "NGUYEN VAN A"));
 
         ArgumentCaptor<StaffTask> taskCaptor = ArgumentCaptor.forClass(StaffTask.class);
         verify(staffTasks).save(taskCaptor.capture());
         assertThat(taskCaptor.getValue().getAssignedStaffId()).isEqualTo(4L);
         assertThat(rental.getStatus()).isEqualTo(RentalStatus.RETURN_REQUESTED);
+        assertThat(rental.getPayoutBankName()).isEqualTo("Vietcombank");
+        assertThat(rental.getPayoutBankAccountNo()).isEqualTo("0123456789");
+        assertThat(rental.getPayoutBankAccountHolder()).isEqualTo("NGUYEN VAN A");
     }
 
     @Test
@@ -166,6 +175,64 @@ class RentalServiceTest {
         verify(invoices).save(invCaptor.capture());
         assertThat(invCaptor.getValue().getType()).isEqualTo(Invoice.Type.OVERDUE);
         assertThat(invCaptor.getValue().getAmount()).isEqualByComparingTo("200000.00");
+    }
+
+    @Test
+    void createHoldWithDepositOptionCreatesDepositAndRemainingRentalInvoices() {
+        Facility facility = new Facility();
+        ReflectionTestUtils.setField(facility, "id", 1L);
+        facility.setName("Kho Quận 1");
+        facility.setStatus(com.storage.facility.entity.FacilityStatus.ACTIVE);
+
+        UnitType unitType = new UnitType();
+        ReflectionTestUtils.setField(unitType, "id", 2L);
+        unitType.setName("Locker");
+
+        StorageUnit unit = new StorageUnit();
+        ReflectionTestUtils.setField(unit, "id", 10L);
+        unit.setFacility(facility);
+        unit.setUnitType(unitType);
+        unit.setUnitCode("Q1-01");
+        unit.setMonthlyPrice(new BigDecimal("1000000.00"));
+        unit.setStatus(com.storage.facility.entity.StorageUnitStatus.AVAILABLE);
+
+        BusinessPolicy policy = BusinessPolicy.initial();
+        policy.update(new BigDecimal("15"), 7, BigDecimal.ZERO, 3,
+                2, BigDecimal.ZERO, BigDecimal.ZERO, 1L);
+
+        when(unitTypes.findById(2L)).thenReturn(Optional.of(unitType));
+        when(facilities.findById(1L)).thenReturn(Optional.of(facility));
+        when(units.findFreeUnitsForHold(eq(1L), eq(2L), any(), any(), any(), any()))
+                .thenReturn(List.of(unit));
+        when(units.findWithLockById(10L)).thenReturn(Optional.of(unit));
+        when(rentals.findBlockingRentals(eq(10L), any())).thenReturn(List.of());
+        when(rentals.save(any(Rental.class))).thenAnswer(inv -> {
+            Rental r = inv.getArgument(0);
+            ReflectionTestUtils.setField(r, "id", 300L);
+            return r;
+        });
+        when(policies.findById(BusinessPolicy.ID)).thenReturn(Optional.of(policy));
+        when(invoices.save(any(Invoice.class))).thenAnswer(new org.mockito.stubbing.Answer<Invoice>() {
+            private long seq = 400L;
+            @Override
+            public Invoice answer(org.mockito.invocation.InvocationOnMock inv) {
+                Invoice saved = inv.getArgument(0);
+                ReflectionTestUtils.setField(saved, "id", ++seq);
+                return saved;
+            }
+        });
+        when(units.findById(10L)).thenReturn(Optional.of(unit));
+
+        HoldResponse response = service.createHold(50L, new HoldRequest(
+                1L, 2L, LocalDate.now().plusDays(1), 2, null, PaymentOption.DEPOSIT));
+
+        assertThat(response.paymentOption()).isEqualTo(PaymentOption.DEPOSIT);
+        assertThat(response.invoice().type()).isEqualTo("DEPOSIT");
+        assertThat(response.invoice().totalAmount()).isEqualByComparingTo("300000.00");
+        assertThat(response.remainingInvoice()).isNotNull();
+        assertThat(response.remainingInvoice().type()).isEqualTo("RENTAL");
+        assertThat(response.remainingInvoice().totalAmount()).isEqualByComparingTo("2000000.00");
+        assertThat(response.rental().invoiceId()).isEqualTo(response.invoice().id());
     }
 
     private static User user(Long id, Long facilityId, UserRole role) {

@@ -1,12 +1,23 @@
 package com.storage.payment.service;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import static org.mockito.ArgumentMatchers.any;
+import org.mockito.Mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.storage.payment.entity.Invoice;
 import com.storage.payment.entity.PaymentAttempt;
@@ -16,18 +27,8 @@ import com.storage.rental.entity.RenewalStatus;
 import com.storage.rental.entity.Rental;
 import com.storage.rental.entity.RentalRenewal;
 import com.storage.rental.entity.RentalStatus;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import com.storage.rental.repository.RentalRenewalRepository;
 import com.storage.rental.repository.RentalRepository;
-import java.math.BigDecimal;
-import java.time.Instant;
-import java.util.Optional;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class PaymentServiceTest {
@@ -44,12 +45,35 @@ class PaymentServiceTest {
     @Mock
     private RentalRenewalRepository renewalRepository;
 
+    @Mock
+    private RefundService refundService;
+
     private PaymentService paymentService;
 
     @BeforeEach
     void setUp() {
         paymentService = new PaymentService(invoiceRepository, paymentAttemptRepository,
-                rentalRepository, renewalRepository);
+                rentalRepository, renewalRepository, refundService);
+    }
+
+    @Test
+    void gatewaySuccessOnDepositTransitionsPendingPaymentRentalToReserved() {
+        Rental rental = Rental.createHold(9L, 4L, LocalDate.now(), LocalDate.now().plusMonths(1),
+                new BigDecimal("1000000.00"), Instant.now().plusSeconds(900));
+        Invoice depositInvoice = Invoice.create(Invoice.Type.DEPOSIT, 1L, null, null,
+                "Tiền cọc", new BigDecimal("150000.00"), BigDecimal.ZERO, null);
+        PaymentAttempt attempt = PaymentAttempt.pending(
+                11L, new BigDecimal("150000.00"), "VNPAY", "VNPAY-DEP");
+
+        when(paymentAttemptRepository.findByProviderReference("VNPAY-DEP"))
+                .thenReturn(Optional.of(attempt));
+        when(invoiceRepository.findById(11L)).thenReturn(Optional.of(depositInvoice));
+        when(rentalRepository.findById(1L)).thenReturn(Optional.of(rental));
+
+        paymentService.handleGatewayResult("VNPAY-DEP", true, Instant.now(), "14226114");
+
+        assertEquals(Invoice.Status.PAID, depositInvoice.getStatus());
+        assertEquals(RentalStatus.RESERVED, rental.getStatus());
     }
 
     private static Invoice pendingRentInvoice() {
@@ -121,7 +145,7 @@ class PaymentServiceTest {
     }
 
     @Test
-    void gatewaySuccessAfterInvoiceCancelledRecordsAttemptOnly() {
+    void gatewaySuccessAfterInvoiceCancelledRecordsAttemptAndTriggersRefund() {
         Invoice invoice = pendingRentInvoice();
         invoice.markCancelled();
         PaymentAttempt attempt = PaymentAttempt.pending(
@@ -135,6 +159,7 @@ class PaymentServiceTest {
 
         assertEquals(PaymentAttempt.Status.SUCCESS, attempt.getStatus());
         assertEquals(Invoice.Status.CANCELLED, invoice.getStatus());
+        verify(refundService).createLatePaymentRefundIfNeeded(attempt, invoice);
     }
 
     @Test

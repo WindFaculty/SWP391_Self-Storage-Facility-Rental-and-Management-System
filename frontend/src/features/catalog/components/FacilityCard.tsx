@@ -1,18 +1,21 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight, MapPin, Phone } from 'lucide-react';
 import { StatusLabel } from '../../../components/ui/StatusLabel';
+import { formatCurrency } from '../../../lib/format';
 import { handleWarehouseImageError, resolveFacilityImage } from '../lib/catalogImages';
 import type { Facility } from '../types';
 
 interface FacilityCardProps {
   facility: Facility;
   availableCount?: number;
+  minMonthlyPrice?: number | null;
   availabilityLoading?: boolean;
 }
 
 export const FacilityCard = ({
   facility,
   availableCount,
+  minMonthlyPrice,
   availabilityLoading = false,
 }: FacilityCardProps) => (
   <article className="group flex flex-col overflow-hidden rounded-lg border border-border-hairline bg-surface transition-shadow hover:shadow-raised">
@@ -61,6 +64,13 @@ export const FacilityCard = ({
               : 'Hết kho trong kỳ đã chọn'
             : 'Chọn ngày để xem kho còn trống'}
       </p>
+
+      {typeof minMonthlyPrice === 'number' ? (
+        <p className="text-body-medium text-text-main">
+          {formatCurrency(minMonthlyPrice)}
+          <span className="text-badge text-text-muted">/tháng</span>
+        </p>
+      ) : null}
 
       <Link
         to={`/facilities/${facility.id}`}

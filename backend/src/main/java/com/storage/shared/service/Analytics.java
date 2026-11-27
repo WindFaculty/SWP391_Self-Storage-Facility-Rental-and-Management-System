@@ -1,11 +1,5 @@
 package com.storage.shared.service;
 
-import com.storage.payment.entity.Invoice;
-import com.storage.payment.repository.InvoiceRepository;
-import com.storage.payment.repository.PaymentAttemptRepository;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.YearMonth;
@@ -16,10 +10,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.storage.payment.entity.Invoice;
+import com.storage.payment.repository.InvoiceRepository;
+import com.storage.payment.repository.PaymentAttemptRepository;
+import com.storage.payment.repository.RefundRequestRepository;
+
 /**
  * Revenue-by-month and percentage helpers shared by the facility and management
- * dashboards. The rental -> invoice -> paid-attempt chain lives here so callers
- * only pass rental ids.
+ * dashboards. Net revenue reflects real incoming payments minus completed refunds.
  */
 @Service
 public class Analytics {
@@ -29,10 +30,13 @@ public class Analytics {
 
     private final InvoiceRepository invoices;
     private final PaymentAttemptRepository paymentAttempts;
+    private final RefundRequestRepository refundRequests;
 
-    public Analytics(InvoiceRepository invoices, PaymentAttemptRepository paymentAttempts) {
+    public Analytics(InvoiceRepository invoices, PaymentAttemptRepository paymentAttempts,
+                     RefundRequestRepository refundRequests) {
         this.invoices = invoices;
         this.paymentAttempts = paymentAttempts;
+        this.refundRequests = refundRequests;
     }
 
     public record MonthPoint(String month, String label, BigDecimal amount) {
@@ -46,12 +50,16 @@ public class Analytics {
         }
         List<Long> invoiceIds = invoices.findByRentalIdIn(rentalIds).stream()
                 .map(Invoice::getId).toList();
-        if (invoiceIds.isEmpty()) {
-            return byMonth;
+        if (!invoiceIds.isEmpty()) {
+            for (PaymentAttemptRepository.MonthlyAmount row :
+                    paymentAttempts.summarizePaidByMonth(invoiceIds)) {
+                byMonth.merge("%04d-%02d".formatted(row.getYear(), row.getMonth()), row.getTotal(),
+                        BigDecimal::add);
+            }
         }
-        for (PaymentAttemptRepository.MonthlyAmount row :
-                paymentAttempts.summarizePaidByMonth(invoiceIds)) {
-            byMonth.merge("%04d-%02d".formatted(row.getYear(), row.getMonth()), row.getTotal(),
+        for (RefundRequestRepository.MonthlyRefund row :
+                refundRequests.summarizeCompletedByMonth(rentalIds)) {
+            byMonth.merge("%04d-%02d".formatted(row.getYear(), row.getMonth()), row.getTotal().negate(),
                     BigDecimal::add);
         }
         return byMonth;

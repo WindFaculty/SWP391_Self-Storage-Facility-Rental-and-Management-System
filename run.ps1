@@ -76,11 +76,12 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $backendDirectory 'mvnw.cmd'))) {
         throw 'Backend Maven wrapper was not found.'
     }
-    Assert-PortFree 8088
+    Assert-PortFree 8080
     Assert-PortFree 5173
 
     Set-LocalVnPayEnvironment
 
+    $googleCallbackPort = $null
     # Google downloads stay local/Git-ignored; credentials are passed only in child-process environment.
     $googleCredentialFiles = @(
         if (Test-Path -LiteralPath $keyDirectory -PathType Container) {
@@ -99,15 +100,35 @@ try {
         if (-not $googleLocalClient.client_id -or -not $googleLocalClient.client_secret) {
             throw 'Google credential file must contain a Web application client ID and secret.'
         }
-        $googleLocalRedirect = 'http://localhost:8088/api/v1/login/oauth2/code/google'
-        if ($googleLocalClient.redirect_uris -notcontains $googleLocalRedirect) {
-            throw 'Google client must authorize http://localhost:8088/api/v1/login/oauth2/code/google.'
+        $preferredRedirect = 'http://localhost:8080/api/v1/login/oauth2/code/google'
+        $redirectUris = @($googleLocalClient.redirect_uris | Where-Object { $_ })
+        $selectedRedirect = $null
+        if ($env:GOOGLE_REDIRECT_URI) {
+            $selectedRedirect = $env:GOOGLE_REDIRECT_URI
+        } elseif ($redirectUris -contains $preferredRedirect) {
+            $selectedRedirect = $preferredRedirect
+        } else {
+            $selectedRedirect = $redirectUris | Where-Object {
+                $_ -match '^http://(localhost|127\.0\.0\.1):(\d+)/api/v1/login/oauth2/code/google$'
+            } | Select-Object -First 1
         }
-        Set-RunEnvironment 'GOOGLE_CLIENT_ID' $googleLocalClient.client_id
-        Set-RunEnvironment 'GOOGLE_CLIENT_SECRET' $googleLocalClient.client_secret
-        if (-not $env:GOOGLE_REDIRECT_URI) { Set-RunEnvironment 'GOOGLE_REDIRECT_URI' $googleLocalRedirect }
-        if (-not $env:GOOGLE_LOGIN_ENABLED) { Set-RunEnvironment 'GOOGLE_LOGIN_ENABLED' 'true' }
-        Write-Host 'Google OAuth configured from local ignored credential file (secret not displayed).'
+        if (-not $selectedRedirect) {
+            Write-Warning "Local Google credential file does not authorize a local callback URI (e.g. $preferredRedirect). Skipping Google OAuth setup."
+        } else {
+            if ($selectedRedirect -match '^http://(localhost|127\.0\.0\.1):(\d+)/api/v1/login/oauth2/code/google$') {
+                $parsedCallbackPort = [int]$Matches[2]
+                if ($parsedCallbackPort -ne 8080) {
+                    Assert-PortFree $parsedCallbackPort
+                    $googleCallbackPort = $parsedCallbackPort
+                    Set-RunEnvironment 'GOOGLE_CALLBACK_PORT' "$parsedCallbackPort"
+                }
+            }
+            Set-RunEnvironment 'GOOGLE_CLIENT_ID' $googleLocalClient.client_id
+            Set-RunEnvironment 'GOOGLE_CLIENT_SECRET' $googleLocalClient.client_secret
+            if (-not $env:GOOGLE_REDIRECT_URI) { Set-RunEnvironment 'GOOGLE_REDIRECT_URI' $selectedRedirect }
+            if (-not $env:GOOGLE_LOGIN_ENABLED) { Set-RunEnvironment 'GOOGLE_LOGIN_ENABLED' 'true' }
+            Write-Host "Google OAuth configured from key/$($googleCredentialFiles[0].Name) (callback: $selectedRedirect; secret not displayed)."
+        }
         $googleLocalClient = $null
     }
 
@@ -123,10 +144,14 @@ try {
     }
 
     New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
-    Set-RunEnvironment 'SERVER_PORT' '8088'
+    Set-RunEnvironment 'SERVER_PORT' '8080'
     Set-RunEnvironment 'SPRING_PROFILES_ACTIVE' 'local'
+    if ($env:VITE_API_BASE_URL) {
+        Write-Warning "Ignoring inherited VITE_API_BASE_URL='$($env:VITE_API_BASE_URL)'; local run.ps1 uses the Vite /api/v1 proxy to http://localhost:8080."
+    }
+    Set-RunEnvironment 'VITE_API_BASE_URL' ''
     if (-not $env:VNPAY_RETURN_URL) {
-        Set-RunEnvironment 'VNPAY_RETURN_URL' 'http://localhost:8088/api/v1/payments/vnpay/return'
+        Set-RunEnvironment 'VNPAY_RETURN_URL' 'http://localhost:8080/api/v1/payments/vnpay/return'
     }
     if (-not $env:VNPAY_FRONTEND_RETURN_URL) {
         Set-RunEnvironment 'VNPAY_FRONTEND_RETURN_URL' 'http://localhost:5173/payment/result'
@@ -153,11 +178,11 @@ try {
             }
         }
         if (-not $ready) {
-            $backendListening = Get-NetTCPConnection -LocalPort 8088 -State Listen -ErrorAction SilentlyContinue
+            $backendListening = Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue
             $frontendListening = Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction SilentlyContinue
             if ($backendListening -and $frontendListening) {
                 try {
-                    $null = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:8088/api/v1/facilities' -TimeoutSec 5
+                    $null = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:8080/api/v1/facilities' -TimeoutSec 5
                     $null = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5173' -TimeoutSec 5
                 } catch {
                     if ([DateTime]::UtcNow -gt $deadline) { throw "Servers opened their ports but HTTP checks failed: $($_.Exception.Message)" }
@@ -166,8 +191,11 @@ try {
                 }
                 $ready = $true
                 Write-Host 'Frontend: http://localhost:5173' -ForegroundColor Green
-                Write-Host 'Backend:  http://localhost:8088/api/v1' -ForegroundColor Green
-                Write-Host 'Swagger:  http://localhost:8088/api/v1/swagger-ui.html'
+                Write-Host 'Backend:  http://localhost:8080/api/v1' -ForegroundColor Green
+                Write-Host 'Swagger:  http://localhost:8080/api/v1/swagger-ui.html'
+                if ($googleCallbackPort) {
+                    Write-Host "OAuth CB: http://localhost:$googleCallbackPort/api/v1/login/oauth2/code/google"
+                }
                 if ($SmokeTest) {
                     Write-Host 'Smoke test passed: frontend and backend returned successful HTTP responses.' -ForegroundColor Green
                     break
@@ -192,7 +220,9 @@ try {
         }
     }
     if ($serversStarted) {
-        foreach ($port in @(8088, 5173)) {
+        $cleanupPorts = @(8080, 5173)
+        if ($googleCallbackPort) { $cleanupPorts += $googleCallbackPort }
+        foreach ($port in $cleanupPorts) {
             $listeners = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
             if ($listeners) {
                 foreach ($listenerPid in ($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) {

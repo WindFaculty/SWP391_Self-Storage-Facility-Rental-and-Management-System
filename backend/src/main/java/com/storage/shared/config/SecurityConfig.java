@@ -1,17 +1,10 @@
 package com.storage.shared.config;
 
-import com.storage.shared.exception.ErrorCode;
-import com.storage.shared.security.JwtAuthenticationFilter;
-import com.storage.shared.security.AuthCookies;
-import com.storage.shared.security.GoogleOAuthHandlers;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
-import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
-import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestCustomizers;
-import org.springframework.security.web.context.NullSecurityContextRepository;
-import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
-import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
-import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,15 +19,24 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestCustomizers;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.context.NullSecurityContextRepository;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.List;
+import com.storage.shared.exception.ErrorCode;
+import com.storage.shared.security.AuthCookies;
+import com.storage.shared.security.GoogleOAuthHandlers;
+import com.storage.shared.security.JwtAuthenticationFilter;
+
+import jakarta.servlet.http.HttpServletResponse;
 
 @Configuration
 @EnableWebSecurity
@@ -85,6 +87,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/auth/**", "/oauth2/**", "/login/oauth2/**")
                         .permitAll()
+                        .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
+                        .permitAll()
                         .requestMatchers(HttpMethod.GET, "/payments/vnpay/ipn", "/payments/vnpay/return").permitAll()
                         .requestMatchers(HttpMethod.GET, "/facilities", "/facilities/*",
                                 "/facilities/*/unit-types", "/facilities/*/units", "/media/*", "/unit-types", "/availability")
@@ -93,8 +97,9 @@ public class SecurityConfig {
                         .requestMatchers("/management/**").hasAnyRole("ADMIN", "BUSINESS_MANAGER")
                         .requestMatchers("/ops/**").hasAnyRole("ADMIN", "BUSINESS_MANAGER",
                                 "FACILITY_MANAGER", "FACILITY_STAFF")
+                        .requestMatchers(HttpMethod.GET, "/refunds/*/proof-image").authenticated()
                         .requestMatchers("/rentals/**", "/invoices/**", "/support-tickets/**",
-                                "/payments/**").hasAnyRole("ADMIN", "CUSTOMER")
+                                "/payments/**", "/refunds/**").hasAnyRole("ADMIN", "CUSTOMER")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((request, response, authException) ->

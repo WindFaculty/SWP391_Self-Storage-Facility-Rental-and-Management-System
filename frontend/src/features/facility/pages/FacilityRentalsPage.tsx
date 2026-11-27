@@ -10,6 +10,7 @@ import { formatDate, formatNumber, formatTime } from '../../../lib/format'
 import { assignTask } from '../api/rentalOpsApi'
 import { AssignTaskModal, type AssignTaskFormInput } from '../components/AssignTaskModal'
 import { RentalDrawer } from '../components/RentalDrawer'
+import { ReturnSettlementModal } from '../components/ReturnSettlementModal'
 import { PaymentStateLabel, RentalStatusLabel } from '../components/StatusLabels'
 import { useRentals, useStaffMembers, useStaffTasks } from '../hooks/useRentalOps'
 import { useUnitTypes } from '../hooks/useUnitTypes'
@@ -27,6 +28,7 @@ export function FacilityRentalsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [selectedRental, setSelectedRental] = useState<Rental | null>(null)
   const [assignFor, setAssignFor] = useState<Rental | null>(null)
+  const [settlingRental, setSettlingRental] = useState<Rental | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [page, setPage] = useState(1)
 
@@ -259,6 +261,7 @@ export function FacilityRentalsPage() {
         >
           <option value="">Mọi thanh toán</option>
           <option value="PAID">Đã thanh toán</option>
+          <option value="PARTIAL">Đã thanh toán cọc</option>
           <option value="PENDING">Chờ thanh toán</option>
           <option value="OVERDUE">Quá hạn thanh toán</option>
         </select>
@@ -393,6 +396,22 @@ export function FacilityRentalsPage() {
           tasksLoading={allTasks.loading}
           onClose={() => setSelectedRental(null)}
           onAssign={() => setAssignFor(selectedRental)}
+          onSettle={() => {
+            setSettlingRental(selectedRental)
+            setSelectedRental(null)
+          }}
+        />
+      )}
+
+      {settlingRental && (
+        <ReturnSettlementModal
+          rental={settlingRental}
+          onClose={() => setSettlingRental(null)}
+          onCompleted={(message) => {
+            setSettlingRental(null)
+            setNotice(message)
+            void reloadAll()
+          }}
         />
       )}
 

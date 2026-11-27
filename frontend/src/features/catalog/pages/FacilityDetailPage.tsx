@@ -12,6 +12,7 @@ import { formatDate } from '../../../lib/format';
 import { UnitTypeCard } from '../components/UnitTypeCard';
 import { useAvailability, useFacility, useFacilityUnitTypes } from '../hooks/useCatalog';
 import { buildRentalRange, isValidIsoDate, todayIso } from '../lib/rentalRange';
+import type { FacilityUnitTypeAvailability } from '../types';
 
 export const FacilityDetailPage = () => {
   const { facilityId = '' } = useParams();
@@ -28,10 +29,10 @@ export const FacilityDetailPage = () => {
   const unitTypesQuery = useFacilityUnitTypes(facilityId);
   const availabilityQuery = useAvailability({ ...range, facilityId });
 
-  const countsByType = new Map<string, number>();
+  const availabilityByType = new Map<string, FacilityUnitTypeAvailability>();
   for (const row of availabilityQuery.data ?? []) {
     if (String(row.facilityId) === String(facilityId)) {
-      countsByType.set(String(row.unitTypeId), row.availableCount);
+      availabilityByType.set(String(row.unitTypeId), row);
     }
   }
 
@@ -148,20 +149,26 @@ export const FacilityDetailPage = () => {
           />
         ) : (
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {(unitTypesQuery.data ?? []).map((unitType) => (
-              <UnitTypeCard
-                key={unitType.id}
-                unitType={unitType}
-                availableCount={
-                  availabilityQuery.isSuccess ? (countsByType.get(String(unitType.id)) ?? 0) : undefined
-                }
-                onSelect={() =>
-                  navigate(
-                    `/reservation/new?facilityId=${facilityId}&unitTypeId=${unitType.id}&start=${range.startDate}&months=${months}`,
-                  )
-                }
-              />
-            ))}
+            {(unitTypesQuery.data ?? []).map((unitType) => {
+              const availability = availabilityByType.get(String(unitType.id));
+              return (
+                <UnitTypeCard
+                  key={unitType.id}
+                  unitType={unitType}
+                  availableCount={
+                    availabilityQuery.isSuccess ? (availability?.availableCount ?? 0) : undefined
+                  }
+                  monthlyPrice={
+                    availabilityQuery.isSuccess ? availability?.monthlyPrice : undefined
+                  }
+                  onSelect={() =>
+                    navigate(
+                      `/reservation/new?facilityId=${facilityId}&unitTypeId=${unitType.id}&start=${range.startDate}&months=${months}`,
+                    )
+                  }
+                />
+              );
+            })}
           </div>
         )}
       </section>

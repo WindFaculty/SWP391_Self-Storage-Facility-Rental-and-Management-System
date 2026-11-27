@@ -8,6 +8,7 @@ import {
   completeReturn,
   completeTask,
   completeUnitInspection,
+  confirmRentalPayment,
   getRental,
   startTask,
 } from '../../facility/api/rentalOpsApi'
@@ -145,6 +146,25 @@ export function TaskDrawer({ task: initialTask, onClose, onMutated, onCompleted 
     )
   }
 
+  const handleConfirmRemainingPayment = async () => {
+    if (!rental) return
+    setBusy(true)
+    setError(null)
+    try {
+      await confirmRentalPayment(rental.id)
+      await rentalQuery.refetch()
+      onMutated()
+    } catch (confirmError) {
+      setError(
+        confirmError instanceof Error
+          ? confirmError.message
+          : 'Không xác nhận được thanh toán phần còn lại.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const returnEligibility = rental ? canReturn(rental) : null
   const returnChecklistDone =
     returnChecklist.emptied && returnChecklist.device && returnChecklist.recorded
@@ -219,6 +239,34 @@ export function TaskDrawer({ task: initialTask, onClose, onMutated, onCompleted 
 
               {handoverEligibility && (
                 <EligibilityBanner eligibility={handoverEligibility} allowedText="Đủ điều kiện bàn giao: hợp đồng chờ nhận kho và đã thanh toán đầy đủ." />
+              )}
+
+              {activeRental.status === 'RESERVED' && activeRental.paymentState !== 'PAID' && (
+                <div className="mt-space-md rounded-lg border border-warning/30 bg-warning-bg/50 p-space-md">
+                  <p className="text-label-help text-text-main">
+                    {typeof activeRental.remainingAmount === 'number' && activeRental.remainingAmount > 0
+                      ? `Số tiền thuê còn lại cần thu đủ khi nhận kho: ${formatCurrency(activeRental.remainingAmount)}.`
+                      : 'Khách cần thanh toán đủ phần tiền thuê còn lại trước khi bàn giao kho.'}
+                  </p>
+                  <div className="mt-space-sm flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      compact
+                      disabled={busy}
+                      onClick={() => void handleConfirmRemainingPayment()}
+                    >
+                      {busy ? 'Đang xác nhận…' : 'Xác nhận đã thu đủ tiền thuê tại quầy'}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      compact
+                      disabled={busy}
+                      onClick={() => void rentalQuery.refetch()}
+                    >
+                      Kiểm tra lại thanh toán
+                    </Button>
+                  </div>
+                </div>
               )}
 
               {task.status === 'ASSIGNED' && (

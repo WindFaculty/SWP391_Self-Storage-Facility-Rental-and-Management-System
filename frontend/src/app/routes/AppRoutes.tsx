@@ -14,6 +14,9 @@ import { NotFoundPage } from './NotFoundPage';
 const BillingPage = lazy(() =>
   import('../../features/billing/pages/BillingPage').then((m) => ({ default: m.BillingPage })),
 );
+const MyRefundsPage = lazy(() =>
+  import('../../features/billing/pages/MyRefundsPage').then((m) => ({ default: m.MyRefundsPage })),
+);
 const PaymentResultPage = lazy(() =>
   import('../../features/billing/pages/PaymentResultPage').then((m) => ({
     default: m.PaymentResultPage,
@@ -59,6 +62,11 @@ const FacilityDashboardPage = lazy(() =>
 const FacilityRentalsPage = lazy(() =>
   import('../../features/facility/pages/FacilityRentalsPage').then((m) => ({
     default: m.FacilityRentalsPage,
+  })),
+);
+const FacilityRefundsPage = lazy(() =>
+  import('../../features/facility/pages/FacilityRefundsPage').then((m) => ({
+    default: m.FacilityRefundsPage,
   })),
 );
 const FacilityUnitsPage = lazy(() =>
@@ -119,6 +127,14 @@ const customerRoutes = createRoutesFromElements(
         }
       />
       <Route
+        path="/refunds"
+        element={
+          <ProtectedRoute>
+            <MyRefundsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/support"
         element={
           <ProtectedRoute>
@@ -155,6 +171,14 @@ const workspaceRoutes: RouteObject[] = [
     element: (
       <RequireRole roles={['FACILITY_MANAGER']}>
         <FacilityRentalsPage />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/facility/refunds',
+    element: (
+      <RequireRole roles={['FACILITY_MANAGER']}>
+        <FacilityRefundsPage />
       </RequireRole>
     ),
   },

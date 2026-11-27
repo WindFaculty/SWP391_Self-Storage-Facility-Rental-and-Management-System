@@ -1,9 +1,9 @@
-import { ClipboardPlus } from 'lucide-react'
+import { ClipboardPlus, RotateCcw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
 import { Drawer } from '../../../components/ui/Drawer'
 import { formatCurrency, formatDate, formatDateTime } from '../../../lib/format'
-import { ACCESS_METHOD_LABELS, TASK_TYPE_LABELS } from '../rentalRules'
+import { ACCESS_METHOD_LABELS, canReturn, TASK_TYPE_LABELS } from '../rentalRules'
 import type { Rental, StaffTask } from '../types'
 import { PaymentStateLabel, RentalStatusLabel, TaskStatusLabel } from './StatusLabels'
 
@@ -13,17 +13,36 @@ interface RentalDrawerProps {
   tasksLoading: boolean
   onClose: () => void
   onAssign: () => void
+  onSettle?: () => void
 }
 
-export function RentalDrawer({ rental, tasks, tasksLoading, onClose, onAssign }: RentalDrawerProps) {
+export function RentalDrawer({
+  rental,
+  tasks,
+  tasksLoading,
+  onClose,
+  onAssign,
+  onSettle,
+}: RentalDrawerProps) {
+  const settleable =
+    Boolean(onSettle) &&
+    (canReturn(rental).allowed || (rental.status === 'RETURNED' && !rental.settledAt))
+
   return (
     <Drawer
       title={`Hợp đồng #${rental.id}`}
       onClose={onClose}
       footer={
-        <Button variant="outline" icon={ClipboardPlus} onClick={onAssign}>
-          Phân công công việc
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {settleable ? (
+            <Button icon={RotateCcw} onClick={onSettle}>
+              Nhận kho &amp; Quyết toán
+            </Button>
+          ) : null}
+          <Button variant="outline" icon={ClipboardPlus} onClick={onAssign}>
+            Phân công công việc
+          </Button>
+        </div>
       }
     >
       <section>
@@ -53,6 +72,11 @@ export function RentalDrawer({ rental, tasks, tasksLoading, onClose, onAssign }:
           <RentalStatusLabel status={rental.status} />
           <PaymentStateLabel state={rental.paymentState} />
         </div>
+        {typeof rental.remainingAmount === 'number' && rental.remainingAmount > 0 && (
+          <p className="mt-space-sm text-label-help text-warning">
+            Còn {formatCurrency(rental.remainingAmount)} tiền thuê cần thu đủ khi nhận kho.
+          </p>
+        )}
       </section>
 
       {rental.checkedInAt && (

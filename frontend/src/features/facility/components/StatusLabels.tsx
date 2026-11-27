@@ -26,6 +26,7 @@ const TASK_STATUS_DOT: Record<TaskStatus, string> = {
 
 const PAYMENT_STATE_DOT: Record<PaymentState, string> = {
   PAID: 'bg-success',
+  PARTIAL: 'bg-warning',
   PENDING: 'bg-warning',
   OVERDUE: 'bg-danger',
 }

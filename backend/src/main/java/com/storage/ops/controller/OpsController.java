@@ -125,6 +125,12 @@ public class OpsController {
         return com.storage.shared.response.ApiResponse.success(ops.rental(rentalId));
     }
 
+    @PostMapping("/rentals/{rentalId}/confirm-payment")
+    public com.storage.shared.response.ApiResponse<RentalDto> confirmRentalPayment(
+            @PathVariable Long rentalId) {
+        return com.storage.shared.response.ApiResponse.success(ops.confirmRentalPayment(rentalId));
+    }
+
     // ---------- staff ----------
 
     @GetMapping("/staff")

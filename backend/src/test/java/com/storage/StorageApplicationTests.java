@@ -1,5 +1,6 @@
 package com.storage;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -9,8 +10,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -30,8 +29,8 @@ class StorageApplicationTests {
                 SELECT COUNT(*) FROM information_schema.tables
                 WHERE table_schema = DATABASE() AND table_name <> 'flyway_schema_history'
                 """, Integer.class);
-        // V012 adds warehouse_images to the fifteen existing business tables.
-        assertThat(tables).isEqualTo(16);
+        // V013 adds refund_requests and refund_deductions to the 16 existing business tables.
+        assertThat(tables).isEqualTo(18);
     }
 
     @Test

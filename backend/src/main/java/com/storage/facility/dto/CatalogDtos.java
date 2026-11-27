@@ -1,10 +1,10 @@
 package com.storage.facility.dto;
 
+import java.math.BigDecimal;
+
 import com.storage.facility.entity.Facility;
 import com.storage.facility.entity.FacilityStatus;
 import com.storage.facility.entity.UnitType;
-
-import java.math.BigDecimal;
 
 public final class CatalogDtos {
 
@@ -23,7 +23,17 @@ public final class CatalogDtos {
     }
 
     public record AvailabilityResponse(Long facilityId, Long unitTypeId, int availableCount,
-                                       int totalCount) {
+                                       int totalCount, BigDecimal monthlyPrice,
+                                       BigDecimal depositPercent) {
+
+        public AvailabilityResponse(Long facilityId, Long unitTypeId, int availableCount, int totalCount) {
+            this(facilityId, unitTypeId, availableCount, totalCount, null, null);
+        }
+
+        public AvailabilityResponse(Long facilityId, Long unitTypeId, int availableCount, int totalCount,
+                                    BigDecimal monthlyPrice) {
+            this(facilityId, unitTypeId, availableCount, totalCount, monthlyPrice, null);
+        }
     }
 
     public record FacilityResponse(Long id, String code, String name, String address,
@@ -45,8 +55,12 @@ public final class CatalogDtos {
                                    BigDecimal maxMonthlyPrice, String description, String imageUrl) {
 
         public static UnitTypeResponse from(UnitType unitType) {
+            return from(unitType, unitType.getMinMonthlyPrice(), unitType.getMaxMonthlyPrice());
+        }
+
+        public static UnitTypeResponse from(UnitType unitType, BigDecimal minMonthlyPrice, BigDecimal maxMonthlyPrice) {
             return new UnitTypeResponse(unitType.getId(), unitType.getName(), unitType.getSizeM2(),
-                    unitType.getMinMonthlyPrice(), unitType.getMaxMonthlyPrice(),
+                    minMonthlyPrice, maxMonthlyPrice,
                     unitType.getDescription(), unitType.getImageUrl());
         }
     }

@@ -24,6 +24,7 @@ export const RENTAL_STATUS_LABELS: Record<RentalStatus, string> = {
 
 export const PAYMENT_STATE_LABELS: Record<PaymentState, string> = {
   PAID: 'Đã thanh toán',
+  PARTIAL: 'Đã thanh toán cọc',
   PENDING: 'Chờ thanh toán',
   OVERDUE: 'Quá hạn thanh toán',
 }
@@ -109,6 +110,12 @@ export function filterRentals(rentals: Rental[], filters: RentalFilters, today: 
 export function canHandover(rental: Rental): { allowed: boolean; reason?: string } {
   if (rental.status !== 'RESERVED') {
     return { allowed: false, reason: 'Chỉ bàn giao đơn đang ở trạng thái Chờ nhận kho.' }
+  }
+  if (rental.paymentState === 'PARTIAL') {
+    return {
+      allowed: false,
+      reason: 'Khách mới thanh toán tiền cọc. Cần thanh toán đủ tiền thuê còn lại khi nhận kho trước khi bàn giao.',
+    }
   }
   if (rental.paymentState !== 'PAID') {
     return {

@@ -64,12 +64,22 @@ export const FacilityListPage = () => {
   const availabilityRows = availabilityQuery.data ?? [];
 
   const availableByFacility = new Map<string, number>();
+  const minPriceByFacility = new Map<string, number>();
   for (const row of availabilityRows) {
+    if (filters.unitTypeId && String(row.unitTypeId) !== String(filters.unitTypeId)) {
+      continue;
+    }
     const key = String(row.facilityId);
     availableByFacility.set(
       key,
       (availableByFacility.get(key) ?? 0) + row.availableCount,
     );
+    if (row.availableCount > 0 && typeof row.monthlyPrice === 'number') {
+      const currentMin = minPriceByFacility.get(key);
+      if (currentMin === undefined || row.monthlyPrice < currentMin) {
+        minPriceByFacility.set(key, row.monthlyPrice);
+      }
+    }
   }
 
   const visibleFacilities = activeFacilities.filter((facility) => {
@@ -171,6 +181,11 @@ export const FacilityListPage = () => {
                 availableCount={
                   availabilityQuery.isSuccess
                     ? (availableByFacility.get(String(facility.id)) ?? 0)
+                    : undefined
+                }
+                minMonthlyPrice={
+                  availabilityQuery.isSuccess
+                    ? (minPriceByFacility.get(String(facility.id)) ?? null)
                     : undefined
                 }
                 availabilityLoading={availabilityQuery.isPending}

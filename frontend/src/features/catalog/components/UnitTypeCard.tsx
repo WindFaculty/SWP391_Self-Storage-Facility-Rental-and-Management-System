@@ -1,17 +1,18 @@
 import { ArrowRight } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
 import { StatusLabel } from '../../../components/ui/StatusLabel';
-import { formatArea, formatPriceRange } from '../../../lib/format';
+import { formatArea, formatCurrency, formatPriceRange } from '../../../lib/format';
 import { handleWarehouseImageError, resolveUnitTypeImage } from '../lib/catalogImages';
 import type { UnitType } from '../types';
 
 interface UnitTypeCardProps {
   unitType: UnitType;
   availableCount?: number;
+  monthlyPrice?: number | null;
   onSelect?: () => void;
 }
 
-export const UnitTypeCard = ({ unitType, availableCount, onSelect }: UnitTypeCardProps) => (
+export const UnitTypeCard = ({ unitType, availableCount, monthlyPrice, onSelect }: UnitTypeCardProps) => (
   <article className="group flex flex-col justify-between overflow-hidden rounded-lg border border-border-hairline bg-surface transition-shadow hover:shadow-raised">
     <div className="aspect-[16/10] w-full overflow-hidden border-b border-border-hairline bg-surface-muted">
       <img
@@ -41,7 +42,9 @@ export const UnitTypeCard = ({ unitType, availableCount, onSelect }: UnitTypeCar
           <div className="flex flex-col">
             <span className="text-badge uppercase tracking-wider text-text-muted">Giá thuê</span>
             <span className="text-body-medium text-text-main">
-              {formatPriceRange(unitType.minMonthlyPrice, unitType.maxMonthlyPrice)}
+              {typeof monthlyPrice === 'number'
+                ? formatCurrency(monthlyPrice)
+                : formatPriceRange(unitType.minMonthlyPrice, unitType.maxMonthlyPrice)}
               <span className="text-badge text-text-muted">/tháng</span>
             </span>
           </div>

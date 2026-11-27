@@ -90,7 +90,7 @@ public class CustomerBillingService {
         }
         Instant now = Instant.now();
         Instant expiresAt = now.plus(Duration.ofMinutes(15));
-        if (invoice.getType() == Invoice.Type.RENTAL) {
+        if (invoice.getType() == Invoice.Type.DEPOSIT) {
             Rental rental = rentals.findById(invoice.getRentalId())
                     .orElseThrow(() -> new NotFoundException(ErrorCode.RENTAL_NOT_FOUND));
             if (rental.getStatus() != RentalStatus.PENDING_PAYMENT
@@ -98,9 +98,44 @@ public class CustomerBillingService {
                 throw new BusinessException(ErrorCode.BAD_REQUEST,
                         "Đơn giữ chỗ đã hết hạn hoặc không còn chờ thanh toán. Vui lòng đặt kho mới.");
             }
-            // Do not issue a fresh 15-minute gateway session beyond the remaining hold.
             if (rental.getPaymentExpiresAt().isBefore(expiresAt)) {
                 expiresAt = rental.getPaymentExpiresAt();
+            }
+        } else if (invoice.getType() == Invoice.Type.RENTAL) {
+            Rental rental = rentals.findById(invoice.getRentalId())
+                    .orElseThrow(() -> new NotFoundException(ErrorCode.RENTAL_NOT_FOUND));
+            if (rental.getStatus() == RentalStatus.EXPIRED
+                    || rental.getStatus() == RentalStatus.CANCELLED
+                    || rental.getStatus() == RentalStatus.RETURNED) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "Đơn giữ chỗ đã hết hạn hoặc không còn chờ thanh toán. Vui lòng đặt kho mới.");
+            }
+            List<Invoice> rentalInvoices = invoices.findByRentalIdOrderByCreatedAtDesc(rental.getId());
+            boolean hasPendingDeposit = rentalInvoices.stream().anyMatch(
+                    candidate -> candidate.getType() == Invoice.Type.DEPOSIT
+                            && candidate.getStatus() == Invoice.Status.PENDING);
+            boolean hasPaidDeposit = rentalInvoices.stream().anyMatch(
+                    candidate -> candidate.getType() == Invoice.Type.DEPOSIT
+                            && candidate.getStatus() == Invoice.Status.PAID);
+            if (hasPendingDeposit) {
+                if (rental.getStatus() != RentalStatus.PENDING_PAYMENT
+                        || !rental.getPaymentExpiresAt().isAfter(now)) {
+                    throw new BusinessException(ErrorCode.BAD_REQUEST,
+                            "Đơn giữ chỗ đã hết hạn hoặc không còn chờ thanh toán. Vui lòng đặt kho mới.");
+                }
+                throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "Vui lòng thanh toán hóa đơn tiền cọc trước để giữ chỗ.");
+            }
+            if (!hasPaidDeposit) {
+                if (rental.getStatus() != RentalStatus.PENDING_PAYMENT
+                        || !rental.getPaymentExpiresAt().isAfter(now)) {
+                    throw new BusinessException(ErrorCode.BAD_REQUEST,
+                            "Đơn giữ chỗ đã hết hạn hoặc không còn chờ thanh toán. Vui lòng đặt kho mới.");
+                }
+                // Do not issue a fresh 15-minute gateway session beyond the remaining hold.
+                if (rental.getPaymentExpiresAt().isBefore(expiresAt)) {
+                    expiresAt = rental.getPaymentExpiresAt();
+                }
             }
         }
         PaymentAttempt attempt = paymentService.startAttempt(invoice.getId(), invoiceTotal(invoice),

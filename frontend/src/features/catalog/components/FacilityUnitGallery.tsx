@@ -5,7 +5,7 @@ import { Button } from '../../../components/ui/Button'
 import { EmptyState } from '../../../components/ui/EmptyState'
 import { ErrorState } from '../../../components/ui/ErrorState'
 import { LoadingSpinner } from '../../../components/ui/LoadingSpinner'
-import { formatArea } from '../../../lib/format'
+import { formatArea, formatCurrency } from '../../../lib/format'
 import { catalogApi } from '../api/catalogApi'
 import type { UnitType } from '../types'
 
@@ -34,7 +34,10 @@ export function FacilityUnitGallery({ facilityId, unitTypes }: { facilityId: str
           {query.data.content.map(unit => <article key={unit.id} className="rounded-lg border border-border-hairline bg-surface p-3">
             <ImageGallery images={unit.images} imageUrl={unit.imageUrl} title={`kho ${unit.unitCode}`} />
             <h3 className="mt-3 text-subsection text-text-main">Kho {unit.unitCode}</h3>
-            <p className="mt-1 text-table text-text-muted">{unit.unitTypeName} · {formatArea(unit.sizeM2)}</p>
+            <p className="mt-1 text-table text-text-muted">
+              {unit.unitTypeName} · {formatArea(unit.sizeM2)}
+              {typeof unit.monthlyPrice === 'number' ? ` · ${formatCurrency(unit.monthlyPrice)}/tháng` : ''}
+            </p>
           </article>)}
         </div>
         <div className="mt-5 flex items-center justify-between gap-3">
